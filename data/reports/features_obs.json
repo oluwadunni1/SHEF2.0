@@ -1,19 +1,19 @@
 {
   "mode": "obs",
-  "rows": 94679,
-  "issue_days": 3945,
+  "rows": 95520,
+  "issue_days": 3980,
   "first_target": "2016-01-12 06:00:00+00:00",
-  "last_target": "2026-10-31 04:00:00+00:00",
+  "last_target": "2026-12-05 05:00:00+00:00",
   "label_missing": 1,
-  "simulated_delay_days": 194,
+  "simulated_delay_days": 196,
   "null_share": {
-    "holiday_name": 0.97161,
-    "load_lag_48": 0.00086,
-    "lag_48_x_hour": 0.00086,
+    "holiday_name": 0.97136,
+    "load_lag_48": 0.00087,
+    "lag_48_x_hour": 0.00087,
     "load_lag_168": 1e-05,
-    "dminus1_vs_lastweek": 0.01673,
-    "dminus1_vs_dminus2": 0.01673,
+    "dminus1_vs_lastweek": 0.01683,
+    "dminus1_vs_dminus2": 0.01683,
     "y": 1e-05
   },
-  "seconds": 69.6
+  "seconds": 103.2
 }

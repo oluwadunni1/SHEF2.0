@@ -5,8 +5,8 @@ stages:
     deps:
     - path: data/raw
       hash: md5
-      md5: 617c3ea93263678dc23c24b2d5f913ec.dir
-      size: 5921893
+      md5: 276ddce4aec29bba8f204d9abaac150a.dir
+      size: 6084338
       nfiles: 29
     - path: scripts/build_clean.py
       hash: md5
@@ -47,20 +47,20 @@ stages:
     outs:
     - path: data/clean
       hash: md5
-      md5: 995954017c634e570f6add996c2d8901.dir
-      size: 12280824
+      md5: 937eddbca4f2adb536fae65542225fc6.dir
+      size: 12414086
       nfiles: 41
     - path: data/reports/validation_joined.json
       hash: md5
-      md5: fab3a8d8592940106e4eaf425b05262b
+      md5: ec12ee804ff4bf1ce70c1cd7fea523be
       size: 960
   features@obs:
     cmd: uv run python scripts/build_features.py --mode obs
     deps:
     - path: data/clean/joined
       hash: md5
-      md5: ef07de4dadf3826541706a780480e6c7.dir
-      size: 4528729
+      md5: 99933c53799bbdf2d8351ad56213d1ae.dir
+      size: 4578914
       nfiles: 11
     - path: features.yaml
       hash: md5
@@ -76,7 +76,7 @@ stages:
       size: 2683
     - path: src/shef/features
       hash: md5
-      md5: b3c314d57bf5a4d5209187a50335d15a.dir
+      md5: 60ce64ed7089d5592509468d6b8116d4.dir
       size: 46077
       nfiles: 11
     - path: src/shef/timestamps.py
@@ -90,20 +90,20 @@ stages:
     outs:
     - path: data/features/obs
       hash: md5
-      md5: b4e418f9a2cf16577699468453cb5878.dir
-      size: 8510733
+      md5: 0c0e43b5c77823bfabe108474a144e39.dir
+      size: 8578883
       nfiles: 11
     - path: data/reports/features_obs.json
       hash: md5
-      md5: 25d29053d541075eb16f88942cfdd530
-      size: 446
+      md5: 0a398cfee9af99536b84378442de56ff
+      size: 447
   features@proxy:
     cmd: uv run python scripts/build_features.py --mode proxy
     deps:
     - path: data/clean/joined
       hash: md5
-      md5: ef07de4dadf3826541706a780480e6c7.dir
-      size: 4528729
+      md5: 99933c53799bbdf2d8351ad56213d1ae.dir
+      size: 4578914
       nfiles: 11
     - path: features.yaml
       hash: md5
@@ -119,7 +119,7 @@ stages:
       size: 2683
     - path: src/shef/features
       hash: md5
-      md5: b3c314d57bf5a4d5209187a50335d15a.dir
+      md5: 60ce64ed7089d5592509468d6b8116d4.dir
       size: 46077
       nfiles: 11
     - path: src/shef/timestamps.py
@@ -133,10 +133,10 @@ stages:
     outs:
     - path: data/features/proxy
       hash: md5
-      md5: 1a10b7d385821150526271da128b1704.dir
-      size: 4268354
+      md5: 7be1ed44ee3f0565748cbddc05d5afd7.dir
+      size: 4337500
       nfiles: 6
     - path: data/reports/features_proxy.json
       hash: md5
-      md5: 91600e22bcd7461cd12be7379bf300ac
-      size: 545
+      md5: c6555e9c714adf26aa26967491e4d7b8
+      size: 543
