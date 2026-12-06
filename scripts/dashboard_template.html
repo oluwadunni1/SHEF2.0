@@ -58,6 +58,10 @@ th:first-child, td:first-child { text-align: left; }
 th { color: var(--ink-2); font-weight: 600; position: sticky; top: 0; background: var(--surface); }
 .status { display: inline-flex; align-items: center; gap: 6px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.stale { margin-top: 16px; padding: 12px 16px; border-radius: 12px; font-size: 14px;
+         background: color-mix(in srgb, var(--critical) 12%, var(--surface));
+         box-shadow: 0 0 0 1px color-mix(in srgb, var(--critical) 45%, transparent); }
+.stale b { color: var(--critical); }
 footer { margin-top: 32px; font-size: 13px; color: var(--muted); }
 footer a { color: var(--ink-2); }
 </style>
@@ -70,6 +74,7 @@ footer a { color: var(--ink-2); }
       (Austin, San Antonio) is forecast using only data available at that moment, and checked against what actually happened.
       Rows marked <b>backtest</b> are the Aug 2025 – Oct 2026 holdout, scored once on archived weather forecasts; <b>live</b> rows are real forecasts.</p>
     <div class="meta" id="meta"></div>
+    <div class="stale" id="stale" role="alert" hidden></div>
   </header>
 
   <section class="grid tiles" id="tiles"></section>
@@ -242,6 +247,22 @@ function render() {
   const meta = document.getElementById("meta");
   meta.append(`Updated ${new Date(D.generated_at).toLocaleString("en-US", { timeZone: "America/Chicago", dateStyle: "medium", timeStyle: "short" })} Central`);
   if (D.run_url) { meta.append(" · "); meta.appendChild(el("a", { href: D.run_url }, "last run")); }
+
+  // Stale check against the viewer's clock, not the build time: from 4 Nov to 6 Dec 2026 the page
+  // kept being rebuilt (or not at all) while no forecast was logged, and looked healthy.
+  const lastIssue = D.latest.length ? new Date(D.latest[0].issue_time_utc) : null;
+  const STALE_HOURS = 30;   // next issue is due 24 h later; the 13:00 CT check and catch-ups get 6 h
+  const ageHours = lastIssue ? (Date.now() - lastIssue) / 3.6e6 : Infinity;
+  if (ageHours > STALE_HOURS) {
+    const box = document.getElementById("stale");
+    box.hidden = false;
+    box.appendChild(el("b", {}, "Forecasting has stopped. "));
+    box.append(lastIssue
+      ? `The newest forecast was issued ${lastIssue.toLocaleString("en-US", { timeZone: "America/Chicago", dateStyle: "medium", timeStyle: "short" })} Central, `
+        + `${ageHours >= 48 ? Math.floor(ageHours / 24) + " days" : Math.round(ageHours) + " hours"} ago, for ${D.latest[0].target_day}. `
+        + "Live figures below stop there."
+      : "No live forecast has been logged.");
+  }
 
   // Tiles: live 30-day next to the backtest (definition of done).
   const back = D.summary.find(r => r.kind === "backtest" && r.model_version === "served");
