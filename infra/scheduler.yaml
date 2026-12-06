@@ -19,7 +19,7 @@ Parameters:
     Description: SSM SecureString holding a fine-grained GitHub token (this repo only, Actions read/write)
   ApiUrl:
     Type: String
-    Default: https://3b5x3lmjv5wvdx5iqfe2lxdqja0rsgkl.lambda-url.eu-west-1.on.aws/
+    Default: https://f4722q4c53cvyj4m36nuf2wqki0weobr.lambda-url.eu-west-1.on.aws/
   AlertEmail:
     Type: String
     Description: Where "forecast missing" and "trigger failed" alerts go (confirm the SNS email once)
