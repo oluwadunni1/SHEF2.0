@@ -1,4 +1,6 @@
 """Source clients: transient failures are retried, persistent ones surface."""
+import json
+
 import pytest
 import requests
 
@@ -6,8 +8,12 @@ from shef.sources import openmeteo
 
 
 class Resp:
-    def __init__(self, status):
+    def __init__(self, status, text="{}"):
         self.status_code = status
+        self.text = text
+
+    def json(self):
+        return json.loads(self.text)
 
 
 @pytest.fixture
@@ -37,6 +43,21 @@ def test_persistent_network_failure_is_raised(monkeypatch, no_sleep):
 
     monkeypatch.setattr(openmeteo.requests, "get", fake_get)
     with pytest.raises(requests.ConnectionError):
+        openmeteo._get("https://x", {})
+    assert len(calls) == openmeteo.RETRIES
+
+
+def test_empty_200_is_retried(monkeypatch, no_sleep):
+    # 2026-12-01: the archive API answered 200 with an empty body and the backfill crashed.
+    outcomes = iter([Resp(200, ""), Resp(200, '{"hourly": {}}')])
+    monkeypatch.setattr(openmeteo.requests, "get", lambda *a, **k: next(outcomes))
+    assert openmeteo._get("https://x", {}).json() == {"hourly": {}}
+
+
+def test_persistent_empty_200_is_raised(monkeypatch, no_sleep):
+    calls = []
+    monkeypatch.setattr(openmeteo.requests, "get", lambda *a, **k: calls.append(1) or Resp(200, ""))
+    with pytest.raises(RuntimeError, match="without JSON"):
         openmeteo._get("https://x", {})
     assert len(calls) == openmeteo.RETRIES
 

@@ -39,8 +39,9 @@ RETRIES = 4
 
 
 def _get(url: str, params: dict) -> requests.Response:
-    """Retries rate limits (429), server errors (5xx) and network failures (timeouts,
-    dropped connections) with a growing pause; the last failure is raised or returned."""
+    """Retries rate limits (429), server errors (5xx), network failures (timeouts,
+    dropped connections) and a 200 whose body is not JSON (an empty body broke the
+    2026-12-01 monthly refresh) with a growing pause; the last failure is raised or returned."""
     for attempt in range(RETRIES):
         last = attempt == RETRIES - 1
         try:
@@ -49,7 +50,15 @@ def _get(url: str, params: dict) -> requests.Response:
             if last:
                 raise
         else:
-            if resp.status_code != 429 and resp.status_code < 500 or last:
+            if resp.status_code == 200:
+                try:
+                    resp.json()
+                    return resp
+                except ValueError:
+                    if last:
+                        raise RuntimeError(f"Open-Meteo returned HTTP 200 without JSON {RETRIES} times: "
+                                           f"{resp.text[:160]!r}") from None
+            elif resp.status_code != 429 and resp.status_code < 500 or last:
                 return resp
         time.sleep(30 * (attempt + 1))
 
