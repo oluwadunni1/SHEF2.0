@@ -42,8 +42,15 @@ Full write-up: [FINDINGS §11](../audit/FINDINGS.md).
 | Dashboard build fails | same `ops-alert` issue |
 | Forecast still missing mid-afternoon, for any reason, including AWS itself being gone | `watchdog` opens an `ops-alert` issue that @mentions the owner (GitHub emails it), then dispatches a catch-up |
 | Supabase unreachable (the free tier pauses idle projects) | `watchdog` opens its own `ops-alert` issue |
+| Weekly backup fails, or a table lost rows since the last one | `backup` opens an `ops-alert` issue; the last good copy is kept |
 
 Every alarm above the `watchdog` rows lives in the AWS account. When that account was closed in Nov 2026, forecasting stopped from 5 Nov to 6 Dec and none of them fired; the watchdog runs entirely on GitHub and Supabase for that reason.
+
+## Backups
+
+The live forecast record cannot be regenerated, and the Supabase free tier keeps no backups we can restore. Every Sunday the `backup` workflow ([`backup.yml`](../.github/workflows/backup.yml)) copies every table to `data/backup/<schema>.<table>.parquet` as the read-only `backup_reader`, checks each file against the database count, versions the folder with DVC on R2 and commits `data/backup.dvc` with a manifest of row counts ([`data/reports/backup_manifest.json`](../data/reports/backup_manifest.json)). Tables only grow, so a table with fewer rows than last week stops the run before anything is overwritten.
+
+To restore a week: `git checkout <commit> -- data/backup.dvc`, `uv run dvc pull data/backup.dvc`, apply `sql/` to the new database with `scripts/db_migrate.py` (`001` truncates `predictions`, so restore after migrating), then insert each parquet file as the `postgres` login. `jsonb` columns (`predictions.features`, `challengers.inputs`) are stored as JSON text.
 
 ## Security
 
@@ -56,6 +63,7 @@ Every alarm above the `watchdog` rows lives in the AWS account. When that accoun
   | `api_writer` | Lambda | insert forecasts, fill `actual_load_mw` | read features, delete, change a forecast, touch backtest rows (row-level security) |
   | `monitor_writer` | daily monitoring | write monitoring tables, read monitoring views | read or write `predictions` |
   | `dashboard_reader` | dashboard build, run-mode check | read monitoring views | write anything, read `predictions` directly |
+  | `backup_reader` | weekly backup | read every table, backtest rows included | write anything |
 
   The `postgres` login is used only for migrations, from a laptop.
 
@@ -69,7 +77,7 @@ Every alarm above the `watchdog` rows lives in the AWS account. When that accoun
 ## Deploying
 
 1. Run `infra/bootstrap.yaml` once in AWS CloudShell (OIDC provider, roles, ECR).
-2. Apply `sql/` with `scripts/db_migrate.py`, and create the three role logins with `scripts/set_role_login.py` (it stores each as a GitHub secret).
+2. Apply `sql/` with `scripts/db_migrate.py`, and create the four role logins with `scripts/set_role_login.py` (it stores each as a GitHub secret).
 3. Run the `deploy-api` workflow (input: a model version, or `champion`).
 4. In CloudShell: store a fine-grained GitHub token (this repo only, Actions read/write) as the SSM SecureString `/shef2/github-dispatch-token`, deploy `infra/scheduler.yaml` as stack `shef2-scheduler`, and confirm the SNS subscription email.
 5. The `daily` workflow then runs at 10:05 Central.

@@ -6,6 +6,7 @@ password is generated here and never printed.
     uv run --env-file .env python scripts/set_role_login.py api_writer API_DATABASE_URL
     uv run --env-file .env python scripts/set_role_login.py monitor_writer MONITOR_DATABASE_URL
     uv run --env-file .env python scripts/set_role_login.py dashboard_reader DASHBOARD_DATABASE_URL
+    uv run --env-file .env python scripts/set_role_login.py backup_reader BACKUP_DATABASE_URL
 
 Re-running rotates the password: the old URL stops working at once, so redeploy
 anything that holds it (API_DATABASE_URL lives in the Lambda: run deploy-api).
@@ -23,7 +24,7 @@ from urllib.parse import quote, urlparse, urlunparse
 import psycopg
 from psycopg import sql
 
-ROLES = {"api_writer", "monitor_writer", "dashboard_reader"}
+ROLES = {"api_writer", "monitor_writer", "dashboard_reader", "backup_reader"}
 
 
 def main() -> None:

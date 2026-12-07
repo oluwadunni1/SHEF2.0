@@ -1,0 +1,71 @@
+# Weekly copy of every Supabase table to DVC on R2 (scripts/backup_db.py).
+#
+# The live forecast record is the project's evidence and cannot be regenerated;
+# the free tier keeps no backups we can restore. Each run versions data/backup
+# with DVC and commits data/backup.dvc plus a manifest of row counts, so every
+# past week stays restorable from git history. A table that lost rows since the
+# last backup stops the run before anything is overwritten, and any failure
+# opens an ops-alert issue.
+#
+# Restore: `git checkout <commit> -- data/backup.dvc && uv run dvc pull data/backup.dvc`,
+# then insert the parquet files as the postgres login (see docs/OPERATIONS.md).
+name: backup
+
+on:
+  schedule:
+    - cron: "23 7 * * 0"          # Sunday 01:23 CST / 02:23 CDT, clear of the daily runs
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+      - name: Install
+        run: uv sync --frozen
+
+      - name: Copy every table
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          PYTHONUNBUFFERED: "1"
+        run: uv run python scripts/backup_db.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Version and push to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          uv run dvc add data/backup
+          uv run dvc push data/backup.dvc
+
+      - name: Commit data/backup.dvc and the manifest
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/backup.dvc data/.gitignore data/reports/backup_manifest.json
+          if git diff --cached --quiet; then echo "No change since the last backup."; exit 0; fi
+          git commit -m "data: database backup $(date -u +%F)"
+          git pull --rebase
+          git push
+
+      - name: Alert on failure
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="backup failed: $(date -u +%F)"
+          gh label create ops-alert --color B60205 --description "Automated: a scheduled run failed" --force
+          gh issue create --title "$title" --label ops-alert \
+            --body "@${{ github.repository_owner }} The weekly database backup failed: $RUN_URL. The last good copy is still the current data/backup.dvc."
