@@ -5,6 +5,7 @@ import os
 import sys
 
 import pandas as pd
+import requests
 from dotenv import load_dotenv
 
 from shef.config import ROOT
@@ -13,10 +14,31 @@ DATASET = "ercot_load_by_weather_zone"
 LOAD_COLUMN = "south_central"
 KEEP = ["interval_start_utc", "interval_end_utc", LOAD_COLUMN]
 
+# (connect, read) seconds. gridstatusio calls requests.get with no timeout, so a
+# stalled connection waits forever: the likely cause of the 2026-12-06 monitoring
+# step hanging until the job limit. Its own loop retries requests' Timeout (5
+# retries, 62 s of backoff), so a stall now costs a retry; the worst case, every
+# attempt stalling, is ~8 min, inside the monitoring step's 10-min cap.
+TIMEOUT = (10, 60)
+
+
+class _TimeoutRequests:
+    """`requests` as gridstatusio sees it, with a default timeout on get()."""
+
+    def __getattr__(self, name):
+        return getattr(requests, name)
+
+    def get(self, *args, **kwargs):
+        kwargs.setdefault("timeout", TIMEOUT)
+        return requests.get(*args, **kwargs)
+
 
 def client():
-    from gridstatusio import GridStatusClient
+    # Importing gridstatusio asks PyPI for a newer version, with no timeout either.
+    os.environ.setdefault("GSIO_SKIP_VERSION_CHECK", "true")
+    from gridstatusio import GridStatusClient, gs_client
 
+    gs_client.requests = _TimeoutRequests()
     load_dotenv(ROOT / ".env")
     api_key = os.environ.get("GRIDSTATUS_API_KEY")
     if not api_key:

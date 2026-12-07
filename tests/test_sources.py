@@ -98,3 +98,21 @@ def test_quota_guard_keeps_the_reserve():
 
     assert can_spend({"requests_used": 189, "requests_limit": 250}, reserve=60)
     assert not can_spend({"requests_used": 190, "requests_limit": 250}, reserve=60)
+
+
+def test_gridstatus_requests_get_a_timeout(monkeypatch):
+    # gridstatusio calls requests.get without one; a stalled connection hung the 2026-12-06 monitoring step.
+    from gridstatusio import gs_client
+
+    from shef.sources import gridstatus
+
+    monkeypatch.setenv("GRIDSTATUS_API_KEY", "test")
+    monkeypatch.setattr(gs_client, "requests", gs_client.requests)   # undo client()'s patch afterwards
+    seen = {}
+    monkeypatch.setattr(gridstatus.requests, "get", lambda *a, **k: seen.update(k) or Resp(200))
+    gridstatus.client()
+    gs_client.requests.get("https://x")
+    assert seen["timeout"] == gridstatus.TIMEOUT
+    gs_client.requests.get("https://x", timeout=5)
+    assert seen["timeout"] == 5
+    assert gs_client.requests.Timeout is requests.Timeout             # what its retry loop catches

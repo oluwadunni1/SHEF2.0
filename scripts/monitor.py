@@ -50,6 +50,12 @@ SET psi = EXCLUDED.psi, status = EXCLUDED.status, ref_months = EXCLUDED.ref_mont
 """
 
 
+# Every role already has the database's 2-min statement_timeout (the pooler ignores
+# one sent at connect time). Keepalives cover the other way a query can hang: a
+# connection that silently stops answering is dropped after ~1 min, not never.
+KEEPALIVES = {"keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10, "keepalives_count": 3}
+
+
 def live_inputs(conn, days: int) -> pd.DataFrame:
     rows = conn.execute("""SELECT ts_utc, features FROM monitoring.v_live_inputs
                            WHERE ts_utc >= now() - make_interval(days => %s) ORDER BY ts_utc, model_version""",
@@ -101,7 +107,8 @@ def main() -> None:
     args = p.parse_args()
     today = pd.Timestamp.now(tz=CENTRAL_TZ).date()
 
-    with psycopg.connect(os.environ["MONITOR_DATABASE_URL"], prepare_threshold=None, connect_timeout=15) as conn:
+    with psycopg.connect(os.environ["MONITOR_DATABASE_URL"], prepare_threshold=None, connect_timeout=15,
+                         **KEEPALIVES) as conn:
         done = {(d, c) for d, c in conn.execute("SELECT issue_date, comparison FROM monitoring.weather_checks")}
         snap = store.read("raw", "weather_fc_live")
         due = weather.due_issue_dates(snap, done, today)
