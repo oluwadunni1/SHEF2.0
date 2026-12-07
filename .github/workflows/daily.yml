@@ -167,9 +167,13 @@ jobs:
         id: monitor
         if: steps.slot.outputs.mode == 'issue' || steps.slot.outputs.mode == 'catchup'
         continue-on-error: true   # best effort: never fails the forecast
+        # Normally ~20 s. On 2026-12-06 it hung silently until the 30-min job limit cancelled the
+        # whole job; cap the step instead, and print unbuffered so a hang shows where it stopped.
+        timeout-minutes: 10
         env:
           MONITOR_DATABASE_URL: ${{ secrets.MONITOR_DATABASE_URL }}
           GRIDSTATUS_API_KEY: ${{ secrets.GRIDSTATUS_API_KEY }}
+          PYTHONUNBUFFERED: "1"
         run: uv run python scripts/monitor.py
 
       - name: "Dry run: signed /health only"
