@@ -72,3 +72,37 @@ def test_no_rows_when_the_champion_fell_back():
     df = live_frame()
     df.loc[df["target_day"] == DAY, "served_as"] = "fallback"
     assert ch.build(df, pd.Series(dtype=float), DAY) == []
+
+
+def test_hourly_bias_scales_each_hour_by_its_own_known_error():
+    # Under-forecast by 10% at 15:00 CT and over-forecast by 2% at every other hour.
+    def err(t):
+        return -1000.0 if t.tz_convert("America/Chicago").hour == 15 else 200.0
+    out = rows(ch.build(live_frame(err), pd.Series(dtype=float), DAY), "hourly_bias")
+    assert len(out) == 24
+    by_hour = {r["inputs"]["hour_ct"]: r["predicted_load_mw"] for r in out}
+    assert by_hour[15] == pytest.approx(10_000 * (1 + 0.5 * 0.10))
+    assert by_hour[3] == pytest.approx(10_000 * (1 - 0.5 * 0.02))
+
+
+def test_hourly_bias_ignores_errors_after_the_load_cutoff():
+    cutoff = ISSUE - pd.Timedelta(hours=1)
+    clean = rows(ch.build(live_frame(), pd.Series(dtype=float), DAY), "hourly_bias")
+    poisoned = live_frame(lambda t: 5000.0 if t + pd.Timedelta(hours=1) > cutoff else 100.0)
+    out = rows(ch.build(poisoned, pd.Series(dtype=float), DAY), "hourly_bias")
+    assert [r["predicted_load_mw"] for r in out] == [r["predicted_load_mw"] for r in clean]
+
+
+def test_hourly_bias_needs_history_like_the_others():
+    df = live_frame()
+    df = df[(df["ts_utc"] > ISSUE - pd.Timedelta(hours=60)) | (df["target_day"] == DAY)]
+    assert rows(ch.build(df, pd.Series(dtype=float), DAY), "hourly_bias") == []
+
+
+def test_preregistration_dates_match_the_view():
+    from pathlib import Path
+
+    view = (Path(__file__).resolve().parents[1] / "sql" / "010_hourly_bias.sql").read_text()
+    assert f"WHEN 'hourly_bias' THEN DATE '{ch.PREREGISTERED_FROM['hourly_bias']}'" in view
+    assert f"ELSE DATE '{ch.PREREGISTERED_FROM['recent_median']}'" in view
+    assert ch.PREREGISTERED_FROM["stack_ercot"] == ch.PREREGISTERED_FROM["recent_median"]

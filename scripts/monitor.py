@@ -77,8 +77,8 @@ ON CONFLICT (target_timestamp, challenger) DO NOTHING
 
 
 def challenger_rows(conn, ercot_new: pd.DataFrame) -> list[dict]:
-    """Rows for every live target day whose champion forecast has no challenger rows yet:
-    tomorrow on a normal day; any missed days (replayed, so not 'shadow') after a gap."""
+    """Rows for every (live target day, challenger) not logged yet: tomorrow on a normal day;
+    missed days after a gap, and earlier days for a newly added challenger (replayed, so not 'shadow')."""
     live = pd.DataFrame(conn.execute(
         """SELECT target_timestamp, target_day, issue_time_utc, served_as, predicted_load_mw, actual_load_mw
            FROM monitoring.v_live WHERE served_first ORDER BY target_timestamp""").fetchall(),
@@ -87,8 +87,9 @@ def challenger_rows(conn, ercot_new: pd.DataFrame) -> list[dict]:
         return []
     live["ts_utc"] = pd.to_datetime(live["ts_utc"], utc=True)
     live["issue_time_utc"] = pd.to_datetime(live["issue_time_utc"], utc=True)
-    have = {d for (d,) in conn.execute("""SELECT DISTINCT (target_timestamp AT TIME ZONE 'America/Chicago')::date
-                                          FROM monitoring.challengers""")}
+    have = set(conn.execute("""SELECT DISTINCT (target_timestamp AT TIME ZONE 'America/Chicago')::date, challenger
+                               FROM monitoring.challengers""").fetchall())
+    names = {"recent_median", "stack_ercot", "hourly_bias"}
     ercot = pd.DataFrame(conn.execute("SELECT target_timestamp, forecast_mw FROM monitoring.ercot_forecast").fetchall(),
                          columns=["ts_utc", "forecast_mw"])
     if not ercot_new.empty:   # fetched this run, stored in the same transaction below
@@ -96,8 +97,8 @@ def challenger_rows(conn, ercot_new: pd.DataFrame) -> list[dict]:
     ercot = ercot.assign(ts_utc=pd.to_datetime(ercot["ts_utc"], utc=True)).drop_duplicates("ts_utc", keep="last")
     ercot = ercot.set_index("ts_utc")["forecast_mw"]
     rows = []
-    for day in sorted(set(live["target_day"]) - have):
-        rows += challengers.build(live, ercot, day)
+    for day in sorted(d for d in set(live["target_day"]) if any((d, n) not in have for n in names)):
+        rows += [r for r in challengers.build(live, ercot, day) if (day, r["challenger"]) not in have]
     return rows
 
 
@@ -156,7 +157,7 @@ def main() -> None:
             shadow_error = e
             conn.rollback()   # reads only so far; leaves the connection usable for the writes below
             print(f"challengers: FAILED ({type(e).__name__}: {e})")
-        for name in ("recent_median", "stack_ercot"):
+        for name in ("recent_median", "stack_ercot", "hourly_bias"):
             mine = [r for r in shadow if r["challenger"] == name]
             if mine:
                 days = sorted({r["target_timestamp"].tz_convert(CENTRAL_TZ).date() for r in mine})

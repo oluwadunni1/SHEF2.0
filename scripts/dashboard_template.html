@@ -124,7 +124,8 @@ footer a { color: var(--ink-2); }
       <div class="sub">Frozen rules applied to the champion's forecast at issue time, logged daily, never served.
         <b>recent_median</b>: the forecast minus half the median error of the last 7 days that were known by 09:00 CT.
         <b>stack_ercot</b>: 0.31 × ours + 0.70 × ERCOT's 09:30 forecast (ours alone where ERCOT is missing).
-        Both were fixed on 28 Oct 2026. <b>Record</b> counts only rows logged before their target day, from 29 Oct, and is what
+        <b>hourly_bias</b>: each hour scaled by half the mean relative error of that hour of day over the last 7 days known by 09:00 CT.
+        The first two were fixed on 28 Oct 2026, hourly_bias on 7 Dec. <b>Record</b> counts only rows logged before their target day, from the day after each was fixed, and is what
         the promotion rule judges after 28 days: ≥ 0.10 MAPE points better than the champion, with Peak-MAPE no worse.
         <b>Incl. replay</b> adds earlier live days recomputed afterwards with the same point-in-time rule.</div>
       <div id="challengers"></div>
