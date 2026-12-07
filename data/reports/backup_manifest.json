@@ -1,0 +1,16 @@
+{
+  "taken_at_utc": "2026-12-07T13:32:20+00:00",
+  "rows": {
+    "monitoring.api_usage": 22,
+    "monitoring.challengers": 914,
+    "monitoring.drift": 60,
+    "monitoring.ercot_forecast": 3312,
+    "monitoring.load_latency": 21,
+    "monitoring.promotions": 2,
+    "monitoring.weather_checks": 26,
+    "public.predictions": 10753,
+    "public.schema_migrations": 9
+  },
+  "live_predictions": 529,
+  "newest_live_target": "2026-12-08T05:00:00+00:00"
+}
