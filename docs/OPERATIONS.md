@@ -10,8 +10,9 @@ How SHEF runs every day, how it fails, and how to deploy it. Back to the [README
 | 10:06 | `daily` snapshots the Open-Meteo forecast to DVC, forecasts tomorrow through the API from that snapshot, fills in actual load for earlier days, runs monitoring, and rebuilds the dashboard. |
 | **13:00** | EventBridge asks the API (`GET /logged`) whether all of tomorrow's 23–25 hours exist. If not: an email alert first, then a catch-up dispatch. |
 | 11:37, 17:37 CDT | GitHub cron backups. They find tomorrow already logged and exit. |
+| 15:17, 18:47 CDT | `watchdog` (GitHub, no AWS) asks Supabase whether tomorrow is logged. |
 
-Defined in [`.github/workflows/daily.yml`](../.github/workflows/daily.yml) and [`infra/scheduler.yaml`](../infra/scheduler.yaml).
+Defined in [`.github/workflows/daily.yml`](../.github/workflows/daily.yml), [`watchdog.yml`](../.github/workflows/watchdog.yml) and [`infra/scheduler.yaml`](../infra/scheduler.yaml).
 
 **Run modes**, decided at run time on the Central clock:
 
@@ -39,6 +40,10 @@ Full write-up: [FINDINGS §11](../audit/FINDINGS.md).
 | Forecast missing at 13:00 | SNS email, then an automatic catch-up run |
 | Run fails, serves the baseline fallback, or monitoring fails quietly | GitHub issue labelled `ops-alert` (one per day; later failures comment on it) |
 | Dashboard build fails | same `ops-alert` issue |
+| Forecast still missing mid-afternoon, for any reason, including AWS itself being gone | `watchdog` opens an `ops-alert` issue that @mentions the owner (GitHub emails it), then dispatches a catch-up |
+| Supabase unreachable (the free tier pauses idle projects) | `watchdog` opens its own `ops-alert` issue |
+
+Every alarm above the `watchdog` rows lives in the AWS account. When that account was closed in Nov 2026, forecasting stopped from 5 Nov to 6 Dec and none of them fired; the watchdog runs entirely on GitHub and Supabase for that reason.
 
 ## Security
 

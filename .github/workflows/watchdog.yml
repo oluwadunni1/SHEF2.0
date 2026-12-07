@@ -1,0 +1,93 @@
+# The alert that does not depend on AWS.
+#
+# Every other alarm (the 13:00 check, its SNS email, the catch-up dispatch) runs
+# in the AWS account, so when that account was closed in Nov 2026 forecasting
+# stopped for a month and nothing said so. This asks Supabase directly, from
+# GitHub, whether tomorrow's forecast exists, and if not opens (or comments on)
+# an ops-alert issue that mentions the repo owner, so GitHub emails them. It
+# also dispatches a catch-up `daily` run, which helps whenever the API is still
+# up and only the trigger broke.
+#
+# Runs after the 13:00 Central check and its catch-up have had time to land.
+# GitHub cron is best-effort, so there are two slots; the second only matters
+# if the first was dropped or the forecast is still missing. An unreachable
+# database (the free tier pauses idle projects) is alerted too, as its own case.
+name: watchdog
+
+on:
+  schedule:
+    - cron: "17 20 * * *"         # 15:17 CDT / 14:17 CST
+    - cron: "47 23 * * *"         # 18:47 CDT / 17:47 CST
+  workflow_dispatch:
+    inputs:
+      day:
+        description: "Target day to check (default: tomorrow, Central)"
+        type: string
+        default: ""
+      dry_run:
+        description: "Report only: no issue, no dispatch"
+        type: boolean
+        default: true
+
+permissions:
+  actions: write
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+    steps:
+      - uses: astral-sh/setup-uv@v10.3.0
+      - name: Is tomorrow's forecast logged?
+        id: check
+        env:
+          DASHBOARD_DATABASE_URL: ${{ secrets.DASHBOARD_DATABASE_URL }}
+          DAY: ${{ inputs.day }}
+        run: |
+          day=${DAY:-$(TZ=America/Chicago date -d tomorrow +%F)}
+          # Read-only role; -1 means the database could not be asked at all.
+          logged=$(uv run --no-project --quiet --with "psycopg[binary]" python -c "
+          import os, sys, psycopg
+          try:
+              with psycopg.connect(os.environ['DASHBOARD_DATABASE_URL'], prepare_threshold=None, connect_timeout=30) as c:
+                  print(c.execute('SELECT count(*) FROM monitoring.v_live WHERE served_first AND target_day = %s', ('$day',)).fetchone()[0])
+          except Exception as e:
+              print(f'{type(e).__name__}: {e}'[:300], file=sys.stderr)
+              print(-1)") || logged=-1
+          echo "day=$day" >> "$GITHUB_OUTPUT"
+          echo "logged=$logged" >> "$GITHUB_OUTPUT"
+          echo "$(TZ=America/Chicago date '+%Y-%m-%d %H:%M %Z'): $logged hour(s) logged for $day" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Alert
+        if: steps.check.outputs.logged < 23
+        env:
+          DAY: ${{ steps.check.outputs.day }}
+          LOGGED: ${{ steps.check.outputs.logged }}
+          OWNER: ${{ github.repository_owner }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$LOGGED" -lt 0 ]; then
+            title="watchdog: database unreachable $(TZ=America/Chicago date +%F)"
+            what="Supabase could not be queried, so whether the $DAY forecast exists is unknown. If the free-tier project was paused, restore it from the Supabase dashboard."
+          else
+            title="watchdog: forecast missing for $DAY"
+            what="Only $LOGGED of 23-25 hours of the $DAY forecast are logged, after the 10:05 run and the 13:00 check should both have happened. The AWS-side alerts may be down with it: check the account, the \`daily\` runs and the scheduler."
+          fi
+          body="@$OWNER $what
+
+          Run: $RUN_URL ($(date -u '+%H:%M UTC'))"
+          echo "$title"; echo "$body"
+          [ "$DRY_RUN" = "true" ] && { echo "dry run: no issue, no dispatch"; exit 0; }
+          gh label create ops-alert --color B60205 --description "Automated: a scheduled run failed" --force
+          n=$(gh issue list --label ops-alert --state open --search "in:title \"$title\"" --json number --jq '.[0].number')
+          if [ -n "$n" ]; then gh issue comment "$n" --body "$body"; echo "commented on #$n"
+          else gh issue create --title "$title" --label ops-alert --body "$body"; fi
+          # A catch-up only helps when the database answered and the API may still be up.
+          if [ "$LOGGED" -ge 0 ]; then
+            gh workflow run daily.yml -f dry_run=false -f source=watchdog && echo "dispatched a catch-up daily run"
+          fi
