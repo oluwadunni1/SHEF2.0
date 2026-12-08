@@ -47,6 +47,21 @@ def frame(df: pd.DataFrame) -> pd.DataFrame:
     return df.sort_values(list(df.columns), ignore_index=True, key=lambda s: s.astype(str))
 
 
+def differences(want: pd.DataFrame, got: pd.DataFrame) -> list[str]:
+    """Columns where the restored table differs from the backup, with the first differing value."""
+    if len(want) != len(got):
+        return [f"{len(want)} rows in the backup, {len(got)} restored"]
+    w, g = frame(want), frame(got[want.columns])
+    out = []
+    for c in w.columns:
+        if w[c].dtype != g[c].dtype:
+            out.append(f"{c}: dtype {w[c].dtype} in the backup, {g[c].dtype} restored")
+        elif not w[c].equals(g[c]):
+            i = (w[c] != g[c]).to_numpy().nonzero()[0][0]
+            out.append(f"{c}: row {i} {w[c].iloc[i]!r} in the backup, {g[c].iloc[i]!r} restored")
+    return out
+
+
 def load(conn, name: str, df: pd.DataFrame) -> None:
     schema, table = name.split(".")
     cols = ", ".join(f'"{c}"' for c in df.columns)
@@ -104,9 +119,12 @@ def main() -> None:
                 print(f"{name:<28} {len(applied):>7,} rows  {'ok' if not missing else 'MISSING ' + str(sorted(missing))}")
                 continue
             want, got = pd.read_parquet(f), dump(conn, *name.split("."))
-            same = len(want) == len(got) == manifest[name] and frame(want).equals(frame(got[want.columns]))
-            print(f"{name:<28} {len(got):>7,} rows  {'ok' if same else 'MISMATCH'}")
-            if not same:
+            diff = differences(want, got) + ([] if len(want) == manifest[name] else
+                                             [f"{len(want)} rows in the file, {manifest[name]} in the manifest"])
+            print(f"{name:<28} {len(got):>7,} rows  {'ok' if not diff else 'MISMATCH'}")
+            for d in diff:
+                print(f"    {d}")
+            if diff:
                 bad.append(name)
 
         views = [r[0] for r in conn.execute(

@@ -44,6 +44,7 @@ jobs:
         env:
           RESTORE_DATABASE_URL: postgresql://postgres:restore@localhost:5432/postgres
           PYTHONUNBUFFERED: "1"
+        shell: bash                   # -eo pipefail: tee must not hide a failed restore
         run: uv run python scripts/restore_db.py | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Alert on failure
