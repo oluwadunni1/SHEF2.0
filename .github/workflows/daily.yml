@@ -198,7 +198,7 @@ jobs:
     timeout-minutes: 10
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.0
@@ -209,7 +209,16 @@ jobs:
       - uses: actions/upload-pages-artifact@v5.0.0
         with:
           path: site
+      # Since 2026-12-07 the deploy has looked for the artifact half a second after the upload
+      # and found none, though it exists (GitHub status all green): wait, then try once more.
       - id: deploy
+        continue-on-error: true
+        uses: actions/deploy-pages@v5.0.1
+      - name: Wait for the artifact to become visible
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 60
+      - id: deploy_retry
+        if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v5.0.1
 
 
