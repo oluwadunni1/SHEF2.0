@@ -133,3 +133,14 @@ def test_latency_brackets_the_newest_published_hour():
     assert obs["newest_interval_end"] == "2026-10-14T14:00:00+00:00" and obs["run_mode"] == "issue"
     assert latency.bounds(obs) == (7.0, 67.0)   # next hour still missing 7 min after it ended; newest within 67
     assert latency.observation(raw.iloc[:0], pd.Timestamp.now(tz="UTC"), "issue") is None
+
+
+def test_weather_check_stops_at_the_deadline_and_leaves_the_rest_due(monkeypatch):
+    # 2026-12-07: ~65 due dates took longer than the monitoring step's cap, so nothing was ever stored.
+    calls = []
+    monkeypatch.setattr(weather, "_check_served", lambda snap, done, d: calls.append(d) or [])
+    snap = pd.concat([snapshot_rows(f"2026-10-{d:02d}") for d in (13, 14, 15)], ignore_index=True)
+    weather.check(snap, set(), today=date(2026, 10, 30), deadline=float("-inf"))
+    assert calls == []                                          # past the deadline: nothing started
+    weather.check(snap, set(), today=date(2026, 10, 30), deadline=None)
+    assert calls[:3] == [date(2026, 10, 13), date(2026, 10, 14), date(2026, 10, 15)]   # oldest first

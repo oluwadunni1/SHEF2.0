@@ -15,7 +15,9 @@ monitoring hiccup never blocks or fails the forecast.
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import os
+import time
 from datetime import timedelta
 
 import pandas as pd
@@ -50,6 +52,13 @@ SET psi = EXCLUDED.psi, status = EXCLUDED.status, ref_months = EXCLUDED.ref_mont
 """
 
 
+# The weather check is the only part whose work grows with a backlog; it stops after this
+# many seconds and its results are committed at once, so a long backlog drains over runs.
+WEATHER_BUDGET_S = 240
+# The step is capped at 10 min. If it is still running at 9, print every thread's stack,
+# so a hang shows where it is instead of an empty log (as on 2026-12-06 and 12-07).
+STACK_DUMP_AFTER_S = 540
+
 # Every role already has the database's 2-min statement_timeout (the pooler ignores
 # one sent at connect time). Keepalives cover the other way a query can hang: a
 # connection that silently stops answering is dropped after ~1 min, not never.
@@ -66,6 +75,23 @@ def live_inputs(conn, days: int) -> pd.DataFrame:
     df["ts_utc"] = pd.to_datetime(df["ts_utc"], utc=True)
     cutoff = df["ts_utc"].max() - pd.Timedelta(days=days)
     return df[df["ts_utc"] > cutoff]
+
+
+# ERCOT's forecast is fetched as published by each day's issue time, so a day missed (a failed
+# run, an outage) can be filled in later with nothing it could not have known. Looking back a
+# week covers a few missed runs without spending the quota on the distant past.
+ERCOT_LOOKBACK_DAYS = 7
+
+
+def ercot_days_due(conn, today) -> list:
+    """Tomorrow, and recent live target days, whose issue time has passed and whose ERCOT
+    forecast is not stored. Oldest first, so missed days are filled before stack_ercot is built."""
+    tomorrow = today + timedelta(days=1)
+    live = {d for (d,) in conn.execute("SELECT DISTINCT target_day FROM monitoring.v_live "
+                                       "WHERE served_first AND target_day >= %s",
+                                       (today - timedelta(days=ERCOT_LOOKBACK_DAYS),))}
+    now = pd.Timestamp.now(tz="UTC")
+    return sorted(d for d in (live | {tomorrow}) - benchmark.have_days(conn) if issue_time_utc(d) <= now)
 
 
 INSERT_CHALLENGER = """
@@ -107,17 +133,22 @@ def main() -> None:
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
     today = pd.Timestamp.now(tz=CENTRAL_TZ).date()
+    faulthandler.dump_traceback_later(STACK_DUMP_AFTER_S, exit=False)
 
     with psycopg.connect(os.environ["MONITOR_DATABASE_URL"], prepare_threshold=None, connect_timeout=15,
                          **KEEPALIVES) as conn:
         done = {(d, c) for d, c in conn.execute("SELECT issue_date, comparison FROM monitoring.weather_checks")}
         snap = store.read("raw", "weather_fc_live")
         due = weather.due_issue_dates(snap, done, today)
-        checks = weather.check(snap, done, today)
-        print(f"weather: {len(due)} issue date(s) due (target day >= {weather.ERA5_LAG_DAYS} days old), "
-              f"{len(checks)} comparison(s) scored")
+        print(f"weather: {len(due)} issue date(s) due (target day >= {weather.ERA5_LAG_DAYS} days old)")
+        checks = weather.check(snap, done, today, deadline=time.monotonic() + WEATHER_BUDGET_S, log=print)
+        print(f"weather: {len(checks)} comparison(s) scored")
         for c in checks:
             print(f"  {c['issue_date']} {c['comparison']:<26} MAE {c['mae']:.2f} C  bias {c['bias']:+.2f}  p95 {c['p95_abs']:.2f}")
+        if checks and not args.dry_run:
+            for c in checks:
+                conn.execute(UPSERT_WEATHER, c)
+            conn.commit()   # kept even if a later part of the step fails or times out
 
         current = live_inputs(conn, drift.CURRENT_DAYS)
         results = drift.evaluate(drift.load_reference(REPORTS / "drift_reference.json"), current)
@@ -128,19 +159,21 @@ def main() -> None:
 
         gs = gridstatus.client()
         usage = gridstatus.usage(gs)
-        tomorrow = today + timedelta(days=1)
-        issue = issue_time_utc(tomorrow)
-        ercot = pd.DataFrame()
-        if pd.Timestamp.now(tz="UTC") < issue:
-            print(f"ercot: issue time {issue} not reached; skipped")
-        elif tomorrow in benchmark.have_days(conn):
-            print(f"ercot: forecast for {tomorrow} already stored; skipped")
-        elif benchmark.can_spend(usage):
-            ercot = gridstatus.fetch_ercot_forecast(tomorrow, issue, gs)
+        fetched = []   # (issue time, ERCOT's forecast for that day)
+        due = ercot_days_due(conn, today)
+        if not due:
+            print("ercot: nothing due (tomorrow stored, or its issue time not reached)")
+        for day in due:
+            issue = issue_time_utc(day)
+            if not benchmark.can_spend(usage):
+                print(f"ercot: {day} skipped to protect the quota ({usage['requests_used']}/{usage['requests_limit']} used)")
+                continue
+            f = gridstatus.fetch_ercot_forecast(day, issue, gs)
             usage = gridstatus.usage(gs)
-            print(f"ercot: {len(ercot)} hours of ERCOT's forecast for {tomorrow} (published by {issue})")
-        else:
-            print(f"ercot: skipped to protect the quota ({usage['requests_used']}/{usage['requests_limit']} used)")
+            fetched.append((issue, f))
+            late = "" if day == today + timedelta(days=1) else ", filled in late (still only publishes by issue time)"
+            print(f"ercot: {len(f)} hours of ERCOT's forecast for {day} (published by {issue}{late})")
+        ercot = pd.concat([f for _, f in fetched if not f.empty], ignore_index=True) if fetched else pd.DataFrame()
         print(f"gridstatus quota: {usage['requests_used']}/{usage['requests_limit']} requests, "
               f"{usage['rows_used']:,}/{usage['rows_limit']:,} rows this period")
 
@@ -169,11 +202,10 @@ def main() -> None:
             print("dry run: nothing written")
             return
         with conn.transaction():
-            for c in checks:
-                conn.execute(UPSERT_WEATHER, c)
             for r in results:
                 conn.execute(UPSERT_DRIFT, {**r, "computed_on": today})
-            benchmark.store(conn, ercot, issue)
+            for issue, f in fetched:
+                benchmark.store(conn, f, issue)
             benchmark.record_usage(conn, usage)
             if obs:
                 conn.execute(INSERT_LATENCY, obs)

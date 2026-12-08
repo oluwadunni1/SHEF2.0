@@ -19,10 +19,19 @@ backtest overstated (or understated) live accuracy.
 
 All series go through the same alignment (ts_utc = time - 1h) and population
 weighting as training, so hours line up exactly.
+
+Each issue date costs 4-8 Open-Meteo requests. After the Nov 2026 outage the
+cron backups had kept archiving snapshots, so ~65 dates fell due at once: ~400
+requests, 7 min locally and over the monitoring step's 10-min cap on GitHub,
+where every timeout discarded the progress and the next run started over.
+check() therefore takes a deadline and stops between dates, oldest first; the
+caller stores what was scored and later runs pick up the rest.
 """
 from __future__ import annotations
 
+import time
 from datetime import date, timedelta
+from typing import Callable
 
 import numpy as np
 import pandas as pd
@@ -100,20 +109,37 @@ def due_shadow_dates(snapshot: pd.DataFrame, model: str, done: set[tuple[date, s
             and (d, f"{model}_vs_era5") not in done]
 
 
-def check(snapshot: pd.DataFrame, done: set[tuple[date, str]], today: date | None = None) -> list[dict]:
+def check(snapshot: pd.DataFrame, done: set[tuple[date, str]], today: date | None = None,
+          deadline: float | None = None, log: Callable[[str], None] = lambda m: None) -> list[dict]:
+    """Scored comparisons, oldest issue date first. With `deadline` (a time.monotonic() value),
+    stops between dates once it has passed; the dates left over stay due for the next run."""
     today = today or pd.Timestamp.now(tz=CENTRAL_TZ).date()
     out = []
-    for d in due_issue_dates(snapshot, done, today):
-        served = served_series(snapshot, d)
-        for comparison, source in (("served_vs_era5", "archive"), ("served_vs_previous_day1", "previous_runs")):
-            if (d, comparison) in done:
-                continue
-            ref = reference_series(source, d + timedelta(days=1), served_model_for(d))
-            if (r := compare(served, ref)) is not None:
-                out.append({"issue_date": d, "comparison": comparison, "variable": "temp_c", **r})
-    for model in SHADOW_MODELS:
-        for d in due_shadow_dates(snapshot, model, done, today):
+    work = [(d, None) for d in due_issue_dates(snapshot, done, today)]
+    work += [(d, m) for m in SHADOW_MODELS for d in due_shadow_dates(snapshot, m, done, today)]
+    work.sort(key=lambda w: w[0])
+    for i, (d, model) in enumerate(work):
+        if deadline is not None and time.monotonic() > deadline:
+            log(f"  time budget reached: {len(work) - i} of {len(work)} date(s) left for later runs")
+            break
+        n = len(out)
+        if model is None:
+            out += _check_served(snapshot, done, d)
+        else:
             fc = served_series(snapshot, d, model)
             if not fc.empty and (r := compare(fc, reference_series("archive", d + timedelta(days=1)))) is not None:
                 out.append({"issue_date": d, "comparison": f"{model}_vs_era5", "variable": "temp_c", **r})
+        log(f"  {d} {model or 'served'}: {len(out) - n} scored")
+    return out
+
+
+def _check_served(snapshot: pd.DataFrame, done: set[tuple[date, str]], d: date) -> list[dict]:
+    out = []
+    served = served_series(snapshot, d)
+    for comparison, source in (("served_vs_era5", "archive"), ("served_vs_previous_day1", "previous_runs")):
+        if (d, comparison) in done:
+            continue
+        ref = reference_series(source, d + timedelta(days=1), served_model_for(d))
+        if (r := compare(served, ref)) is not None:
+            out.append({"issue_date": d, "comparison": comparison, "variable": "temp_c", **r})
     return out
