@@ -161,6 +161,7 @@ jobs:
           GRIDSTATUS_API_KEY: ${{ secrets.GRIDSTATUS_API_KEY }}
           SHEF_API_URL: ${{ vars.SHEF_API_URL }}
           RUN_MODE: ${{ steps.slot.outputs.mode }}
+          MONITOR_DATABASE_URL: ${{ secrets.MONITOR_DATABASE_URL }}   # ERCOT's issue-time forecast only
         run: uv run python scripts/forecast_day.py --from-snapshot
 
       - name: Monitoring (weather error, drift, latency, ERCOT)

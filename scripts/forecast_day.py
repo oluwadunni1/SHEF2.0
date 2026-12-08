@@ -7,6 +7,9 @@ build the feature rows, ask the API for the forecast, report realised load.
     2. features.live.build_live(issue_time, target_day, ...)   (parity-tested vs replay)
     3. POST /forecast                                          (API predicts + logs)
     4. POST /actuals with the fetched load                     (fills actual_load_mw)
+    5. ERCOT's own forecast for the target day as published by issue time -> monitoring.ercot_forecast
+       (MONITOR_DATABASE_URL; best effort, quota-guarded). Fetched here, not only in the monitoring
+       step, so a monitoring failure cannot lose it: stack_ercot needs it every day to be servable.
 
     uv run --env-file .env python scripts/forecast_day.py --dry-run   # in-process API, nothing logged
     python scripts/forecast_day.py   # SHEF_API_URL; AWS credentials allowed to invoke it (CI: OIDC role)
@@ -57,6 +60,33 @@ def archived_weather(issue: pd.Timestamp) -> pd.DataFrame:
     return rows.drop(columns=["issue_date_central", "run_fetched_at_utc", "model"], errors="ignore")
 
 
+def store_ercot(target_day, issue: pd.Timestamp, gs) -> None:
+    """Best effort: any failure is a warning, and monitor.py fills the day in later (point in time)."""
+    url = os.environ.get("MONITOR_DATABASE_URL")
+    if not url:
+        print("ercot: MONITOR_DATABASE_URL not set; left to the monitoring step")
+        return
+    import psycopg
+
+    from shef.monitoring import benchmark
+
+    try:
+        with psycopg.connect(url, prepare_threshold=None, connect_timeout=15) as conn:
+            if target_day in benchmark.have_days(conn):
+                print(f"ercot: forecast for {target_day} already stored")
+                return
+            usage = gridstatus.usage(gs)
+            if not benchmark.can_spend(usage):
+                print(f"ercot: skipped to protect the quota ({usage['requests_used']}/{usage['requests_limit']} used)")
+                return
+            f = gridstatus.fetch_ercot_forecast(target_day, issue, gs)
+            benchmark.store(conn, f, issue)
+            benchmark.record_usage(conn, gridstatus.usage(gs))
+        print(f"ercot: stored {len(f)} hours of ERCOT's forecast for {target_day} (published by {issue})")
+    except Exception as exc:  # noqa: BLE001
+        print(f"::warning::ercot: not stored ({type(exc).__name__}: {exc}); the monitoring step retries")
+
+
 def show(out: dict) -> None:
     print(f"\n{out['target_day']}  status={out['status']}  model={out['model_name']} v{out['model_version']}"
           f"  logged={out['logged']}" + (f"  WARNING: {out['warning']}" if out.get("warning") else ""))
@@ -97,7 +127,8 @@ def main() -> int:
         print(f"note: running {now - issue} after issue time; load is still cut at issue time, "
               f"but the weather forecast is a later run than 10:00 Central would have seen")
 
-    load_raw = gridstatus.fetch_load(issue - pd.Timedelta(days=10), now)
+    gs = gridstatus.client()
+    load_raw = gridstatus.fetch_load(issue - pd.Timedelta(days=10), now, gs)
     obs = latency.observation(load_raw, pd.Timestamp.now(tz="UTC"), os.environ.get("RUN_MODE", "manual"))
     if obs:
         late, within = latency.bounds(obs)
@@ -124,6 +155,8 @@ def main() -> int:
         act = client.post(url, "/actuals", client.actuals_payload(align_load(load_raw)))
         print(f"actuals: {act['updated']} of {act['received']} hours filled in")
     show(out)
+    if not args.dry_run:
+        store_ercot(target_day, issue, gs)
     return 2 if out["status"] == "fallback" else 0
 
 
