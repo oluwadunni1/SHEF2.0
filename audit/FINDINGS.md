@@ -358,7 +358,40 @@ The lesson: **archiving exactly what was served found this.** The training proxy
 - [ ] 7 consecutive unattended `daily` runs (P5 definition of done). The first scheduled run is 2026-10-13 15:07 UTC.
 - [x] ~~A day when GitHub drops every cron slot opens no issue.~~ The 13:00 output check alerts by email (section 11).
 - [ ] Prediction intervals (README limitations).
+- [ ] Winter peaks: cold mornings run 6% low (section 15). Candidate fixes are listed there; none is tested yet.
 - [x] ~~A level-adaptive challenger for record-demand periods.~~ Monthly retraining fixes most of it; level-tracking ideas add nothing on a fresh model (section 12).
 - [ ] Live ECMWF scores vs ERA5 (from about 6 Nov), and the shadow challengers' 28-day verdicts (about 26 Nov).
 - [x] Confirm Open-Meteo `previous_day1` lead definition: predicted 24 h before valid time
 - [x] Weather model: `gfs_seamless` (identical to `best_match` in the archive; pinned for live parity). **Superseded 2026-10-28:** live it is HRRR at our leads; ECMWF is served from 2026-10-29 (section 13).
+
+## 15. Winter stress test (2026-12-08)
+
+The champion recipe on its own backtests (cached harness predictions: CV folds Aug 2022 → Aug 2025, rolling origin Aug 2025 → Oct 2026). These use archived forecast weather, so a missed cold snap in the weather forecast counts against the model too. Jan 2024 (Heather) is missing: the archive gap from P3 drops those hours. Bias: forecast minus actual, as % of mean load; negative = too low.
+
+| Days | Days (n) | MAPE | Peak-MAPE (top 5% within group) | Bias |
+|---|---|---|---|---|
+| Mar–Nov | 1,161 | 4.02% | 2.60% | +1.05% |
+| Dec–Feb, all | 341 | 3.93% | **7.65%** | −0.76% |
+| winter, daily min > 5 °C | 260 | 3.51% | 6.68% | −0.21% |
+| winter, daily min 0 to 5 °C | 58 | 4.99% | 10.18% | −2.09% |
+| winter, daily min < 0 °C | 23 | 6.11% | 7.94% | −2.19% |
+| winter, daily min < −5 °C | 4 | 7.76% | | −2.65% |
+
+**Winter as a whole looks fine; winter peaks do not.** The top 5% of winter load hours are cold mornings (05:00–09:00 CT, median daily minimum −2 °C). On those hours MAPE is 7.65% with a −6.0% bias, three times the peak error of the rest of the year.
+
+| Event | MAPE | Bias | Worst day |
+|---|---|---|---|
+| Elliott, 21–26 Dec 2022 | 8.29% | −5.01% | 22 Dec: peak 13,821 MW forecast 10,138 (−27%) |
+| Snow, 19–22 Jan 2025 | 4.43% | −2.11% | 22 Jan: peak 14,486 MW forecast 13,197 |
+| Freeze, 18–21 Feb 2025 | 9.02% | −6.86% | 19 Feb: MAPE 13.0%, bias −13.2% |
+| Jan 2026 (rolling, monthly retrain) | 3.36% | +0.53% | 26 Jan, −7 °C: 7.9%, bias +7.5% |
+
+**Why:** trees cannot extrapolate, and the training data barely reaches these temperatures. With Uri excluded (its load was shed, not demanded), training has 77 hours below −5 °C and none below −10 °C; the coldest is −8.8 °C. Uri itself reached −13.7 °C. The highest winter load in training (14,878 MW) is about the highest in the backtests (14,771 MW), so a colder or larger event than 2022–2025 would be out of range.
+
+**Jan 2026 is the encouraging case:** with monthly retraining and a well-forecast cold snap, the error stayed at 2–8% a day, and the coldest day ran high, not low.
+
+**Candidate fixes, untested:**
+- Harness experiments: heating degree hours × morning hours as a feature; double weight on cold hours (like B6, which improved rolling Peak-MAPE 2.54% → 2.43% overall).
+- `stack_ercot` (section 12): ERCOT's forecast should know winter better, and the blend is already logged live.
+- Operational: flag a forecast day as low confidence on the dashboard when the forecast daily minimum is below 0 °C.
+
