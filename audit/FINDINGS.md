@@ -358,7 +358,7 @@ The lesson: **archiving exactly what was served found this.** The training proxy
 - [ ] 7 consecutive unattended `daily` runs (P5 definition of done). The first scheduled run is 2026-10-13 15:07 UTC.
 - [x] ~~A day when GitHub drops every cron slot opens no issue.~~ The 13:00 output check alerts by email (section 11).
 - [ ] Prediction intervals (README limitations).
-- [ ] Winter peaks: cold mornings run 6% low (section 15). Candidate fixes are listed there; none is tested yet.
+- [ ] Winter peaks: cold mornings run 6% low (section 15). Reweighting and a cold-morning feature failed (15a); about half the error is warm-biased weather forecasts, so the next step is measuring that live.
 - [x] ~~A level-adaptive challenger for record-demand periods.~~ Monthly retraining fixes most of it; level-tracking ideas add nothing on a fresh model (section 12).
 - [ ] Live ECMWF scores vs ERA5 (from about 6 Nov), and the shadow challengers' 28-day verdicts (about 26 Nov).
 - [x] Confirm Open-Meteo `previous_day1` lead definition: predicted 24 h before valid time
@@ -390,8 +390,32 @@ The champion recipe on its own backtests (cached harness predictions: CV folds A
 
 **Jan 2026 is the encouraging case:** with monthly retraining and a well-forecast cold snap, the error stayed at 2–8% a day, and the coldest day ran high, not low.
 
-**Candidate fixes, untested:**
-- Harness experiments: heating degree hours × morning hours as a feature; double weight on cold hours (like B6, which improved rolling Peak-MAPE 2.54% → 2.43% overall).
-- `stack_ercot` (section 12): ERCOT's forecast should know winter better, and the blend is already logged live.
+### 15a. Model-side fixes tested: none works (2026-12-08)
+
+Three variants, fixed with their pass rule before any run, through the harness on the 2026-12-08 data: **W1** double weight on training hours below 2 °C; **W2** a cold-morning feature, max(10 − temp_c, 0) on 05–09 CT; **W3** both. To pass, winter top-5% load hours (the same hours for every variant) had to improve by ≥ 0.5 pts in both cv and rolling, with overall MAPE no more than 0.10 worse in either.
+
+| cv / rolling | Winter top-5% MAPE | Overall MAPE | Rolling Peak-MAPE |
+|---|---|---|---|
+| baseline | 8.61 / 4.99 | 4.18 / 3.54 | 2.54 |
+| W1 cold ×2 | 8.89 / 5.35 | 4.21 / 3.54 | 2.53 |
+| W2 cold-morning feature | 8.62 / 5.38 | 4.16 / 3.52 | 2.47 |
+| W3 both | 8.79 / 5.10 | 4.22 / 3.52 | 2.49 |
+
+All fail, and all make winter peaks slightly worse; none passes the harness rule either.
+
+**Why: half the error is the weather forecast.** The same baseline fits, scored with observed (ERA5) weather in place of the archived forecast:
+
+| Winter top-5% hours | Forecast weather (as served) | Observed weather | Forecast − observed temp |
+|---|---|---|---|
+| cv 2022–25 (300 h) | 8.61%, bias −7.75% | 5.42%, bias −4.15% | +1.22 °C |
+| Elliott | 8.29%, −5.01% | 6.84%, −2.77% | +1.38 °C |
+| Feb 2025 freeze | 9.02%, −6.86% | 5.00%, −2.22% | +1.09 °C |
+| rolling 2025–26 (108 h) | 4.99%, −1.24% | 3.18%, −0.10% | +0.30 °C |
+
+On cold peaks the archived forecasts ran 1.1–1.4 °C warm (0.4 °C over all hours), which explains about half the bias; the rest (−4% in cv, ≈0 in 2025–26) is the model's, mostly the extremes it never saw. The 2025–26 forecasts are much less warm-biased; whether that holds is the open question for this winter.
+
+**Next, in order:**
+- Measure it live: `monitoring.weather_checks` already scores the served forecast against ERA5. Split it by cold mornings as days accumulate; if the warm bias is there, a cold-conditional temperature correction is the fix, and it is tested on weather, not on load.
+- `stack_ercot` (section 12): ERCOT's forecast uses its own weather; its winter record starts now.
 - Operational: flag a forecast day as low confidence on the dashboard when the forecast daily minimum is below 0 °C.
 

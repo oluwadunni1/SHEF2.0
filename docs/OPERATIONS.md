@@ -53,7 +53,7 @@ The live forecast record cannot be regenerated, and the Supabase free tier keeps
 
 To restore a week into a new, empty database: `git checkout <commit> -- data/backup.dvc`, `uv run dvc pull data/backup.dvc`, then `uv run python scripts/restore_db.py --target <postgres login of the new database>`. It applies `sql/` from scratch (`000_base.sql` creates the table the later files alter), loads every table, moves the id sequences on, and fails unless every table equals the backup row for row and every monitoring view answers. It refuses a target that already holds predictions, or the live database's host. Then create the role logins with `scripts/set_role_login.py`.
 
-The `restore-test` workflow ([`restore_test.yml`](../.github/workflows/restore_test.yml)) does exactly this on the 2nd of every month, into a throwaway Postgres on the runner, and opens an `ops-alert` issue if it fails. First run, locally, 2026-12-08: the 2026-12-07 backup restored, 9 tables equal, 13 views answering, and a one-value change was detected.
+The `restore-test` workflow ([`restore_test.yml`](../.github/workflows/restore_test.yml)) does exactly this on the 2nd of every month, into a throwaway Postgres on the runner, and opens an `ops-alert` issue if it fails. First runs, 2026-12-08: the 2026-12-07 backup restored on Postgres 16 locally and 17 on the runner, 9 tables equal, 13 views answering; a one-value change was detected. The first CI run reported a mismatch and still passed, because `| tee` hid the exit code: the backup and restore steps now run with `shell: bash` (`-eo pipefail`).
 
 ## Security
 
