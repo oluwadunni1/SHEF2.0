@@ -1,0 +1,58 @@
+# Monthly proof that the latest backup restores (scripts/restore_db.py).
+#
+# Pulls data/backup from R2 as committed in data/backup.dvc, rebuilds the schema
+# from sql/ in a throwaway Postgres, loads every table and requires it to equal
+# the backup row for row, then queries every monitoring view. Touches nothing
+# live. A failure on the schedule opens an ops-alert issue: the backups exist
+# but could not be used.
+name: restore-test
+
+on:
+  schedule:
+    - cron: "41 8 2 * *"          # the 2nd, after the 1st's promote run and a weekly backup
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: restore
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+      - name: Install
+        run: uv sync --frozen
+
+      - name: Pull the latest backup from R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: uv run dvc pull data/backup.dvc
+
+      - name: Restore and compare
+        env:
+          RESTORE_DATABASE_URL: postgresql://postgres:restore@localhost:5432/postgres
+          PYTHONUNBUFFERED: "1"
+        run: uv run python scripts/restore_db.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Alert on failure
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create ops-alert --color B60205 --description "Automated: a scheduled run failed" --force
+          gh issue create --title "restore test failed: $(date -u +%F)" --label ops-alert \
+            --body "@${{ github.repository_owner }} The latest database backup did not restore cleanly: $RUN_URL. Check data/backup.dvc and scripts/restore_db.py before the backup is needed."

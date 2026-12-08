@@ -43,6 +43,7 @@ Full write-up: [FINDINGS §11](../audit/FINDINGS.md).
 | Forecast still missing mid-afternoon, for any reason, including AWS itself being gone | `watchdog` opens an `ops-alert` issue that @mentions the owner (GitHub emails it), then dispatches a catch-up |
 | Supabase unreachable (the free tier pauses idle projects) | `watchdog` opens its own `ops-alert` issue |
 | Weekly backup fails, or a table lost rows since the last one | `backup` opens an `ops-alert` issue; the last good copy is kept |
+| The latest backup does not restore exactly (monthly) | `restore-test` opens an `ops-alert` issue |
 
 Every alarm above the `watchdog` rows lives in the AWS account. When that account was closed in Nov 2026, forecasting stopped from 5 Nov to 6 Dec and none of them fired; the watchdog runs entirely on GitHub and Supabase for that reason.
 
@@ -50,7 +51,9 @@ Every alarm above the `watchdog` rows lives in the AWS account. When that accoun
 
 The live forecast record cannot be regenerated, and the Supabase free tier keeps no backups we can restore. Every Sunday the `backup` workflow ([`backup.yml`](../.github/workflows/backup.yml)) copies every table to `data/backup/<schema>.<table>.parquet` as the read-only `backup_reader`, checks each file against the database count, versions the folder with DVC on R2 and commits `data/backup.dvc` with a manifest of row counts ([`data/reports/backup_manifest.json`](../data/reports/backup_manifest.json)). Tables only grow, so a table with fewer rows than last week stops the run before anything is overwritten.
 
-To restore a week: `git checkout <commit> -- data/backup.dvc`, `uv run dvc pull data/backup.dvc`, apply `sql/` to the new database with `scripts/db_migrate.py` (`001` truncates `predictions`, so restore after migrating), then insert each parquet file as the `postgres` login. `jsonb` columns (`predictions.features`, `challengers.inputs`) are stored as JSON text.
+To restore a week into a new, empty database: `git checkout <commit> -- data/backup.dvc`, `uv run dvc pull data/backup.dvc`, then `uv run python scripts/restore_db.py --target <postgres login of the new database>`. It applies `sql/` from scratch (`000_base.sql` creates the table the later files alter), loads every table, moves the id sequences on, and fails unless every table equals the backup row for row and every monitoring view answers. It refuses a target that already holds predictions, or the live database's host. Then create the role logins with `scripts/set_role_login.py`.
+
+The `restore-test` workflow ([`restore_test.yml`](../.github/workflows/restore_test.yml)) does exactly this on the 2nd of every month, into a throwaway Postgres on the runner, and opens an `ops-alert` issue if it fails. First run, locally, 2026-12-08: the 2026-12-07 backup restored, 9 tables equal, 13 views answering, and a one-value change was detected.
 
 ## Security
 
