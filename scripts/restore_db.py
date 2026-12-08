@@ -42,8 +42,12 @@ def host(url: str | None) -> str | None:
 
 
 def frame(df: pd.DataFrame) -> pd.DataFrame:
-    """Order rows and columns so two copies of a table compare equal."""
-    df = df.sort_index(axis=1)
+    """Order rows and columns so two copies of a table compare equal. Timestamps are compared in
+    UTC: Postgres 17 labels its zone Etc/UTC, the backup UTC, for the same instants."""
+    df = df.sort_index(axis=1).copy()
+    for c in df.columns:
+        if isinstance(df[c].dtype, pd.DatetimeTZDtype):
+            df[c] = df[c].dt.tz_convert("UTC")
     return df.sort_values(list(df.columns), ignore_index=True, key=lambda s: s.astype(str))
 
 
