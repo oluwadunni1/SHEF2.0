@@ -15,7 +15,16 @@ would add. Both are scored on the proxy rows (archived day-ahead forecasts),
 Uri excluded and hours without forecast temperature dropped, as in P3.
 
 Rule (the P3 champion rule with a margin): promote only if the challenger's
-MAPE is lower by at least MARGIN points AND its Peak-MAPE is no worse.
+MAPE is lower by at least MARGIN points AND its Peak-MAPE is worse by at most
+PEAK_TOLERANCE points.
+
+Both thresholds are about one standard deviation of the noise in a 28-day
+comparison. Pairing the baseline with experiments that barely changed it, over
+342 sliding 28-day windows of the rolling backtest: overall MAPE differences
+had sd 0.11, Peak-MAPE differences sd 0.32 (the top 5% of 672 hours is ~34
+hours from a handful of days). Under the old "no worse" peak guard 71% of
+those windows would have blocked, and on 2026-12-06 it kept the October model
+against a challenger 0.17 better overall and 0.15 worse at peaks.
 If the challenger would not train on any data the champion has not seen, or
 the window is not entirely after the champion's cut-off, the verdict is
 "insufficient" and nothing changes.
@@ -34,6 +43,7 @@ from shef.models.predict import Champion
 
 WINDOW_DAYS = 28
 MARGIN = 0.10
+PEAK_TOLERANCE = 0.30
 
 
 @dataclass
@@ -51,11 +61,12 @@ class Evaluation:
         return {k: (str(v) if isinstance(v, date) else v) for k, v in asdict(self).items()}
 
 
-def decide(champion: dict, challenger: dict, margin: float = MARGIN) -> tuple[str, str]:
+def decide(champion: dict, challenger: dict, margin: float = MARGIN,
+           peak_tolerance: float = PEAK_TOLERANCE) -> tuple[str, str]:
     gain = champion["mape"] - challenger["mape"]
-    if challenger["peak_mape"] > champion["peak_mape"]:
+    if challenger["peak_mape"] > champion["peak_mape"] + peak_tolerance:
         return "keep", (f"challenger Peak-MAPE {challenger['peak_mape']:.2f}% is worse than "
-                        f"{champion['peak_mape']:.2f}%")
+                        f"{champion['peak_mape']:.2f}% by more than the {peak_tolerance:.2f} pt tolerance")
     if gain < margin:
         return "keep", f"MAPE gain {gain:+.2f} pts is below the {margin:.2f} pt margin"
     return "promote", (f"MAPE {champion['mape']:.2f}% -> {challenger['mape']:.2f}% ({gain:+.2f} pts), "

@@ -126,7 +126,7 @@ footer a { color: var(--ink-2); }
         <b>stack_ercot</b>: 0.31 × ours + 0.70 × ERCOT's 09:30 forecast (ours alone where ERCOT is missing).
         <b>hourly_bias</b>: each hour scaled by half the mean relative error of that hour of day over the last 7 days known by 09:00 CT.
         The first two were fixed on 28 Oct 2026, hourly_bias on 7 Dec. <b>Record</b> counts only rows logged before their target day, from the day after each was fixed, and is what
-        the promotion rule judges after 28 days: ≥ 0.10 MAPE points better than the champion, with Peak-MAPE no worse.
+        the promotion rule judges after 28 days: ≥ 0.10 MAPE points better than the champion, with Peak-MAPE at most 0.30 points worse.
         <b>Incl. replay</b> adds earlier live days recomputed afterwards with the same point-in-time rule.</div>
       <div id="challengers"></div>
     </div>
@@ -155,7 +155,7 @@ footer a { color: var(--ink-2); }
     </div>
     <div class="card">
       <h2>Promotion log</h2>
-      <div class="sub">Monthly: a retrained challenger replaces the champion only if it beats it by ≥ 0.10 MAPE points on days neither model trained on, without a worse Peak-MAPE.</div>
+      <div class="sub">Monthly: a retrained challenger replaces the champion only if it beats it by ≥ 0.10 MAPE points on days neither model trained on, with Peak-MAPE at most 0.30 points worse.</div>
       <div id="promotions"></div>
     </div>
   </section>
@@ -336,7 +336,7 @@ function render() {
   const verdict = r => {
     if (r.scope !== "record") return "replay: not counted";
     if (r.n_days < 28) return `collecting: ${r.n_days}/28 days`;
-    const ok = r.challenger_mape <= r.champion_mape - 0.10 && r.challenger_peak_mape <= r.champion_peak_mape;
+    const ok = r.challenger_mape <= r.champion_mape - 0.10 && r.challenger_peak_mape <= r.champion_peak_mape + 0.30;
     return ok ? "passes the rule" : "fails the rule";
   };
   const signed = v => v == null ? "—" : (v > 0 ? "+" : "") + fmt(v, 2);

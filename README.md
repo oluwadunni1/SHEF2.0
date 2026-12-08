@@ -64,7 +64,7 @@ flowchart LR
 
 - **Leakage-safe by construction.** Training replays every historical 10:00 issue through the same `build_features` that serving uses. A poisoned-future test (mutation-tested) and a live-vs-replay parity test guard it.
 - **Honest validation.** Trained on observed weather, scored on the archived day-ahead forecasts the model would actually have had; the served forecast is archived daily so live inputs match.
-- **Gated promotion.** A monthly job retrains a challenger and promotes it only if MAPE improves by ≥ 0.10 points without a worse peak. A rehearsal kept the champion: a month of extra data was worth −0.04 points.
+- **Gated promotion.** A monthly job retrains a challenger and promotes it only if MAPE improves by ≥ 0.10 points with Peak-MAPE at most 0.30 points worse (both about one standard deviation of 28-day noise). A rehearsal kept the champion: a month of extra data was worth −0.04 points.
 - **Monitoring that was calibrated, not copied.** Textbook PSI thresholds flagged ordinary weather every day; thresholds are calibrated on 1,000+ historical windows, and still catch unit errors and frozen feeds.
 - **Fails safe.** If forecast temperature is missing for any hour, the API serves a flagged baseline instead of a silent bad prediction, and the run opens an alert.
 - **No long-lived keys, least privilege.** GitHub assumes AWS roles via OIDC; the API URL accepts only signed requests; each component logs into Postgres as its own role, and each role was probed for what it can't do.

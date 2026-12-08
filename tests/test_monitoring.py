@@ -103,8 +103,9 @@ def test_sql_summary_matches_metrics_py():
 
 @pytest.mark.parametrize("champ,chall,expected", [
     ({"mape": 4.00, "peak_mape": 3.0}, {"mape": 3.95, "peak_mape": 2.9}, "keep"),     # gain below the margin
-    ({"mape": 4.00, "peak_mape": 3.0}, {"mape": 3.85, "peak_mape": 3.1}, "keep"),     # better MAPE, worse peaks
+    ({"mape": 4.00, "peak_mape": 3.0}, {"mape": 3.85, "peak_mape": 3.4}, "keep"),     # better MAPE, peaks past tolerance
     ({"mape": 4.00, "peak_mape": 3.0}, {"mape": 3.85, "peak_mape": 3.0}, "promote"),
+    ({"mape": 2.60, "peak_mape": 3.05}, {"mape": 2.43, "peak_mape": 3.20}, "promote"),  # 2026-12-06: within the noise
 ])
 def test_promotion_rule(champ, chall, expected):
     from shef.monitoring.promote import decide

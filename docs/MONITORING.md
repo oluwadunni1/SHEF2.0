@@ -36,7 +36,7 @@ A monthly job (`promote.yml`):
 1. refreshes the data through the DVC pipeline (all data gates apply);
 2. retrains the champion's recipe as a challenger;
 3. scores both on the latest 28 labelled days that neither has seen (rolling origin, 8-day gap);
-4. promotes only if **MAPE improves by ≥ 0.10 points and Peak-MAPE is no worse**;
+4. promotes only if **MAPE improves by ≥ 0.10 points and Peak-MAPE is at most 0.30 points worse** (each about one standard deviation of the noise in a 28-day comparison; the peak guard was "no worse" until Dec 2026);
 5. on promotion, registers vN, moves the MLflow `@champion` alias and redeploys the API.
 
 Every evaluation, promoted or not, is logged to MLflow.

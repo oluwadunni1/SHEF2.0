@@ -173,7 +173,7 @@ Scores cover hours that have an archived forecast; Uri is excluded.
 
 **Promotion:**
 - Rolling origin: 28 labelled days, challenger trained through window start − 8 days.
-- Rule: at least 0.10 points of MAPE gain and a Peak-MAPE no worse.
+- Rule: at least 0.10 points of MAPE gain and a Peak-MAPE no worse. (Since Dec 2026: Peak-MAPE at most 0.30 points worse, about one standard deviation of a 28-day peak comparison; see `shef.monitoring.promote`.)
 - The first real verdict needs labels through 2026-11-06. The 2026-11-01 run will report "insufficient"; December is the first real test.
 - Rehearsal (champion refit through 2026-07-31, challenger through 08-26, window Sep 3–30):
 

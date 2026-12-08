@@ -4,7 +4,7 @@
 #      then `dvc repro` (clean -> features, every Pandera gate applies)
 #   2. retrain the champion's recipe on newer data and score both on the latest
 #      28 labelled days neither has seen
-#   3. promote only if MAPE improves by >= 0.10 pts without a worse Peak-MAPE:
+#   3. promote only if MAPE improves by >= 0.10 pts with Peak-MAPE at most 0.30 pts worse:
 #      register vN, move @champion, rebuild the drift reference, deploy
 #
 # R2 keys (stored as AWS_*) reach only the DVC steps, as in daily.yml.
