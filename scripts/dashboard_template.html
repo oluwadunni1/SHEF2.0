@@ -62,6 +62,9 @@ th { color: var(--ink-2); font-weight: 600; position: sticky; top: 0; background
          background: color-mix(in srgb, var(--critical) 12%, var(--surface));
          box-shadow: 0 0 0 1px color-mix(in srgb, var(--critical) 45%, transparent); }
 .stale b { color: var(--critical); }
+.caution { margin-top: 12px; padding: 10px 14px; border-radius: 10px; font-size: 14px;
+           background: color-mix(in srgb, var(--warning) 14%, var(--surface));
+           box-shadow: 0 0 0 1px color-mix(in srgb, var(--warning) 55%, transparent); }
 footer { margin-top: 32px; font-size: 13px; color: var(--muted); }
 footer a { color: var(--ink-2); }
 </style>
@@ -83,6 +86,7 @@ footer a { color: var(--ink-2); }
     <div class="card">
       <h2 id="latest-title">Latest forecast</h2>
       <div class="sub" id="latest-sub"></div>
+      <div class="caution" id="cold" role="note" hidden></div>
       <div id="latest"></div>
     </div>
     <div class="card">
@@ -290,6 +294,17 @@ function render() {
     const peak = D.latest.reduce((a, b) => b.predicted_load_mw > a.predicted_load_mw ? b : a);
     document.getElementById("latest-sub").textContent =
       `Issued ${ct(D.latest[0].issue_time_utc)}:00 CT · peak ${fmt(peak.predicted_load_mw, 0)} MW at ${hourCT(peak.target_timestamp)} CT · ${D.latest[0].model_name} v${D.latest[0].model_version}`;
+    // Cold-day caution (FINDINGS 15): backtest error on winter days by forecast daily minimum.
+    const COLD = [[0, "below 0 °C", "6.1%", "7.9%", "−2.2%"], [5, "0–5 °C", "5.0%", "10.2%", "−2.1%"]];
+    const band = D.latest_tmin == null ? null : COLD.find(([lim]) => D.latest_tmin < lim);
+    if (band) {
+      const box = document.getElementById("cold");
+      box.hidden = false;
+      box.append(el("b", {}, "Lower confidence: cold day. "),
+        `Forecast minimum ${fmt(D.latest_tmin, 1)} °C. On backtest winter days with a minimum ${band[1]}, MAPE was ${band[2]} `
+        + `and peak-hour MAPE ${band[3]} (bias ${band[4]}, too low), against 4.0% and 2.6% from March to November: `
+        + "cold-morning peaks tend to be under-forecast, about half of it from warm-biased weather forecasts.");
+    }
     lineChart(L, D.latest.map(r => hourCT(r.target_timestamp)), [{ name: "Forecast, MW", color: "--s1", data: D.latest.map(r => r.predicted_load_mw) }], { yTitle: "MW", area: true });
     tableView(L, ["Hour (CT)", "Lead h", "Forecast MW", "Served as"], D.latest.map(r => [hourCT(r.target_timestamp), r.lead_hours, fmt(r.predicted_load_mw, 0), r.served_as]));
   } else { document.getElementById("latest-sub").textContent = ""; empty(L, "No live forecast yet. The first one is issued at 10:00 Central."); }
@@ -350,7 +365,7 @@ function render() {
   // Weather.
   const W = document.getElementById("weather");
   if (D.weather.length) table(W, ["Issue date", "Comparison", "MAE °C", "Bias °C", "p95 |err| °C", "Hours"],
-    D.weather.map(r => [r.issue_date, ({served_vs_era5: "vs ERA5", served_vs_previous_day1: "vs training proxy"})[r.comparison] || r.comparison.replace("_vs_era5", " (shadow) vs ERA5"), fmt(r.mae, 2), (r.bias > 0 ? "+" : "") + fmt(r.bias, 2), fmt(r.p95_abs, 2), r.n_hours]));
+    D.weather.map(r => [r.issue_date, ({served_vs_era5: "vs ERA5", served_vs_previous_day1: "vs training proxy", served_vs_era5_cold_am: "vs ERA5, cold mornings"})[r.comparison] || r.comparison.replace("_vs_era5", " (shadow) vs ERA5"), fmt(r.mae, 2), (r.bias > 0 ? "+" : "") + fmt(r.bias, 2), fmt(r.p95_abs, 2), r.n_hours]));
   else empty(W, "Scored once ERA5 is final for the target day (about a week after each forecast). Backtest reference: day-1 MAE 1.32 °C.");
 
   // Drift.

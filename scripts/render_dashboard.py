@@ -39,6 +39,11 @@ def gather(conn) -> dict:
                                 mlflow_run_id, served_as, predicted_load_mw, actual_load_mw
                          FROM monitoring.v_live WHERE served_first ORDER BY target_timestamp""")
     latest_issue = max((r["issue_time_utc"] for r in live), default=None)
+    latest = [r for r in live if r["issue_time_utc"] == latest_issue]
+    # Forecast daily minimum of the latest day (the model's own tmin input): the cold-day caution.
+    tmin = rows(conn, """SELECT min((features->>'tmin')::float8) AS tmin FROM monitoring.v_live_inputs
+                         WHERE ts_utc = ANY(%s) AND model_name NOT LIKE 'baseline%%'""",
+                [r["target_timestamp"] for r in latest])[0]["tmin"] if latest else None
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="minutes"),
         "summary": rows(conn, "SELECT * FROM monitoring.v_summary ORDER BY kind, model_version"),
@@ -46,7 +51,8 @@ def gather(conn) -> dict:
         "daily": rows(conn, """SELECT kind, target_day, mape, bias_pct, n_hours FROM monitoring.v_daily
                                WHERE model_version = 'backtest-1' OR kind = 'live' ORDER BY target_day"""),
         "by_lead": rows(conn, "SELECT kind, lead_hours, mape, n_hours FROM monitoring.v_by_lead ORDER BY kind, lead_hours"),
-        "latest": [r for r in live if r["issue_time_utc"] == latest_issue],
+        "latest": latest,
+        "latest_tmin": tmin,
         "recent": [r for r in live if r["actual_load_mw"] is not None][-24 * 14:],
         "live_days": len({r["target_day"] for r in live if r["actual_load_mw"] is not None}),
         "fallback_hours": sum(r["served_as"] == "fallback" for r in live),

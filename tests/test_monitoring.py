@@ -145,3 +145,14 @@ def test_weather_check_stops_at_the_deadline_and_leaves_the_rest_due(monkeypatch
     assert calls == []                                          # past the deadline: nothing started
     weather.check(snap, set(), today=date(2026, 10, 30), deadline=None)
     assert calls[:3] == [date(2026, 10, 13), date(2026, 10, 14), date(2026, 10, 15)]   # oldest first
+
+
+def test_cold_morning_compares_only_cold_05_to_09_ct_hours():
+    ts = pd.date_range("2026-12-15 06:00", periods=24, freq="h", tz="UTC")       # 00:00-23:00 CST
+    era5 = pd.Series(10.0, index=ts)
+    era5[ts.tz_convert("America/Chicago").hour.isin([6, 7])] = -1.0               # cold at 06-07 CT
+    era5[ts.tz_convert("America/Chicago").hour == 3] = -3.0                       # cold, but not morning
+    served = era5 + 1.5
+    r = weather.cold_morning(served, era5)
+    assert r["n_hours"] == 2 and r["bias"] == pytest.approx(1.5)
+    assert weather.cold_morning(served, era5.clip(lower=6.0)) is None             # a mild day: no row

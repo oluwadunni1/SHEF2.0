@@ -415,7 +415,7 @@ All fail, and all make winter peaks slightly worse; none passes the harness rule
 On cold peaks the archived forecasts ran 1.1–1.4 °C warm (0.4 °C over all hours), which explains about half the bias; the rest (−4% in cv, ≈0 in 2025–26) is the model's, mostly the extremes it never saw. The 2025–26 forecasts are much less warm-biased; whether that holds is the open question for this winter.
 
 **Next, in order:**
-- Measure it live: `monitoring.weather_checks` already scores the served forecast against ERA5. Split it by cold mornings as days accumulate; if the warm bias is there, a cold-conditional temperature correction is the fix, and it is tested on weather, not on load.
+- Measure it live (done 2026-12-08): `monitoring.weather_checks` now stores `served_vs_era5_cold_am`, the served forecast against ERA5 on 05–09 CT hours observed below 5 °C, on the dashboard as "vs ERA5, cold mornings". If the warm bias shows up there, a cold-conditional temperature correction is the fix, and it is tested on weather, not on load.
 - `stack_ercot` (section 12): ERCOT's forecast uses its own weather; its winter record starts now.
-- Operational: flag a forecast day as low confidence on the dashboard when the forecast daily minimum is below 0 °C.
+- Operational (done 2026-12-08): the dashboard flags the latest forecast as lower confidence when its forecast daily minimum is below 5 °C, quoting the backtest error for that band (below 0 °C, or 0–5 °C, whose peak hours were the worst at 10.2%).
 

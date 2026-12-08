@@ -20,6 +20,11 @@ backtest overstated (or understated) live accuracy.
 All series go through the same alignment (ts_utc = time - 1h) and population
 weighting as training, so hours line up exactly.
 
+served_vs_era5_cold_am repeats the first comparison on the cold-morning hours
+alone (05-09 CT with ERA5 below COLD_AM_C), when the day has any: in backtests
+the forecasts ran 1.2 C warm on winter peaks, half the model's cold-peak error
+(FINDINGS 15a). It reuses the ERA5 series, so it costs no request.
+
 Each issue date costs 4-8 Open-Meteo requests. After the Nov 2026 outage the
 cron backups had kept archiving snapshots, so ~65 dates fell due at once: ~400
 requests, 7 min locally and over the monitoring step's 10-min cap on GitHub,
@@ -44,6 +49,7 @@ from shef.timestamps import central_day_bounds
 from shef.weather_weights import weight_cities
 
 ERA5_LAG_DAYS = 7
+COLD_AM_C, COLD_AM_HOURS = 5.0, range(5, 10)
 # Archived alongside the served model; whichever of these was not served on an issue date is scored as shadow.
 SHADOW_MODELS = [PREVIOUS_WEATHER_MODEL, SERVED_WEATHER_MODEL]
 
@@ -142,4 +148,13 @@ def _check_served(snapshot: pd.DataFrame, done: set[tuple[date, str]], d: date) 
         ref = reference_series(source, d + timedelta(days=1), served_model_for(d))
         if (r := compare(served, ref)) is not None:
             out.append({"issue_date": d, "comparison": comparison, "variable": "temp_c", **r})
+            if source == "archive" and (c := cold_morning(served, ref)) is not None:
+                out.append({"issue_date": d, "comparison": "served_vs_era5_cold_am", "variable": "temp_c", **c})
     return out
+
+
+def cold_morning(served: pd.Series, era5: pd.Series) -> dict | None:
+    """compare() on the 05-09 CT hours whose observed temperature was below COLD_AM_C, or None."""
+    hour = era5.index.tz_convert(CENTRAL_TZ).hour
+    cold = era5[hour.isin(COLD_AM_HOURS) & (era5 < COLD_AM_C).to_numpy()]
+    return compare(served.reindex(cold.index), cold) if len(cold) else None
