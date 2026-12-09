@@ -116,3 +116,26 @@ def test_gridstatus_requests_get_a_timeout(monkeypatch):
     gs_client.requests.get("https://x", timeout=5)
     assert seen["timeout"] == 5
     assert gs_client.requests.Timeout is requests.Timeout             # what its retry loop catches
+
+
+def test_fetch_cities_is_one_request_split_back_by_city(monkeypatch):
+    from datetime import date
+
+    def loc(t):
+        return {"hourly": {"time": ["2026-11-20T00:00"], "temperature_2m": [t]}}
+    calls = []
+    monkeypatch.setattr(openmeteo.requests, "get",
+                        lambda url, params, timeout: calls.append(params) or Resp(200, json.dumps([loc(1.0), loc(2.0)])))
+    df = openmeteo.fetch_cities("archive", ["austin", "san_antonio"], date(2026, 11, 20), date(2026, 11, 20))
+    assert len(calls) == 1 and calls[0]["latitude"].count(",") == 1
+    assert dict(zip(df["city"], df["temperature_2m"])) == {"austin": 1.0, "san_antonio": 2.0}
+    with pytest.raises(RuntimeError, match="1 locations for 2 cities"):
+        monkeypatch.setattr(openmeteo.requests, "get", lambda *a, **k: Resp(200, json.dumps(loc(1.0))))
+        openmeteo.fetch_cities("archive", ["austin", "san_antonio"], date(2026, 11, 20), date(2026, 11, 20))
+
+
+def test_retries_say_why(monkeypatch, no_sleep, capsys):
+    outcomes = iter([Resp(429, "slow down"), Resp(200)])
+    monkeypatch.setattr(openmeteo.requests, "get", lambda *a, **k: next(outcomes))
+    openmeteo._get("https://archive-api.open-meteo.com/v1/archive", {})
+    assert "archive-api.open-meteo.com: HTTP 429 'slow down'; retry 1 in 30 s" in capsys.readouterr().out

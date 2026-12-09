@@ -25,7 +25,8 @@ alone (05-09 CT with ERA5 below COLD_AM_C), when the day has any: in backtests
 the forecasts ran 1.2 C warm on winter peaks, half the model's cold-peak error
 (FINDINGS 15a). It reuses the ERA5 series, so it costs no request.
 
-Each issue date costs 4-8 Open-Meteo requests. After the Nov 2026 outage the
+Each issue date costs 2 Open-Meteo requests (all cities in one; ERA5 shared by the served
+and shadow comparisons), down from 12 before 2026-12-09. After the Nov 2026 outage the
 cron backups had kept archiving snapshots, so ~65 dates fell due at once: ~400
 requests, 7 min locally and over the monitoring step's 10-min cap on GitHub,
 where every timeout discarded the progress and the next run started over.
@@ -34,6 +35,7 @@ caller stores what was scored and later runs pick up the rest.
 """
 from __future__ import annotations
 
+import functools
 import time
 from datetime import date, timedelta
 from typing import Callable
@@ -76,10 +78,16 @@ def served_series(snapshot: pd.DataFrame, issue_date: date, model: str | None = 
 
 def reference_series(source: str, day: date, model: str | None = None) -> pd.Series:
     """ERA5 ("archive") or the d1 proxy ("previous_runs", `model`) for one Central day."""
-    start, end = central_day_bounds(day)
     model = model if source == "previous_runs" else None
-    raw = pd.concat([openmeteo.fetch(source, c, start.date(), (end + pd.Timedelta(hours=1)).date(), model=model)
-                     for c in CITIES], ignore_index=True)
+    return _reference(source, day, model).copy()
+
+
+@functools.lru_cache(maxsize=64)
+def _reference(source: str, day: date, model: str | None) -> pd.Series:
+    """One request for all cities; cached for the run, since the served and the shadow
+    comparison of an issue date both need the same ERA5 day (2 requests a date, was 12)."""
+    start, end = central_day_bounds(day)
+    raw = openmeteo.fetch_cities(source, CITIES, start.date(), (end + pd.Timedelta(hours=1)).date(), model=model)
     if raw.empty:
         return pd.Series(dtype=float)
     col = "temp_c_d1" if source == "previous_runs" else "temp_c"

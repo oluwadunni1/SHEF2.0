@@ -36,19 +36,23 @@ def hourly_vars(source: str) -> list[str]:
 
 
 RETRIES = 4
+TIMEOUT = (10, 120)   # connect, read: a stalled connection fails in 10 s, not 120
 
 
 def _get(url: str, params: dict) -> requests.Response:
     """Retries rate limits (429), server errors (5xx), network failures (timeouts,
     dropped connections) and a 200 whose body is not JSON (an empty body broke the
-    2026-12-01 monthly refresh) with a growing pause; the last failure is raised or returned."""
+    2026-12-01 monthly refresh) with a growing pause; the last failure is raised or returned.
+    Each retry is printed with its reason: on 2026-12-08 dates took 2.5 min each from GitHub
+    and silent retries left no way to tell a rate limit from a stalled connection."""
     for attempt in range(RETRIES):
         last = attempt == RETRIES - 1
         try:
-            resp = requests.get(url, params=params, timeout=120)
-        except (requests.Timeout, requests.ConnectionError):
+            resp = requests.get(url, params=params, timeout=TIMEOUT)
+        except (requests.Timeout, requests.ConnectionError) as e:
             if last:
                 raise
+            why = type(e).__name__
         else:
             if resp.status_code == 200:
                 try:
@@ -58,9 +62,14 @@ def _get(url: str, params: dict) -> requests.Response:
                     if last:
                         raise RuntimeError(f"Open-Meteo returned HTTP 200 without JSON {RETRIES} times: "
                                            f"{resp.text[:160]!r}") from None
+                    why = "HTTP 200 without JSON"
             elif resp.status_code != 429 and resp.status_code < 500 or last:
                 return resp
-        time.sleep(30 * (attempt + 1))
+            else:
+                why = f"HTTP {resp.status_code} {resp.text[:80]!r}"
+        pause = 30 * (attempt + 1)
+        print(f"  open-meteo {url.split('/')[2]}: {why}; retry {attempt + 1} in {pause} s", flush=True)
+        time.sleep(pause)
 
 
 def _to_frame(payload: dict, city: str, source: str) -> pd.DataFrame:
@@ -111,6 +120,31 @@ def fetch(source: str, city: str, start: date, end: date, cache_dirs: list[Path]
         cache_dirs[0].mkdir(parents=True, exist_ok=True)
         (cache_dirs[0] / name).write_text(json.dumps(payload))
     return _to_frame(payload, city, source)
+
+
+def fetch_cities(source: str, cities: list[str], start: date, end: date, model: str | None = None) -> pd.DataFrame:
+    """fetch() for several cities in ONE request (comma-separated coordinates; the API answers
+    with a list in the same order). Never cached: for recent ranges, as monitoring needs.
+    Returns an empty frame on a non-200."""
+    params = {
+        "latitude": ",".join(str(CITY_COORDS[c]["lat"]) for c in cities),
+        "longitude": ",".join(str(CITY_COORDS[c]["lon"]) for c in cities),
+        "start_date": start.isoformat(),
+        "end_date": end.isoformat(),
+        "hourly": ",".join(hourly_vars(source)),
+        "timezone": "UTC",
+    }
+    if model:
+        params["models"] = model
+    resp = _get(URLS[source], params)
+    if resp.status_code != 200:
+        print(f"  {source} {len(cities)} cities {start}..{end}: HTTP {resp.status_code} {resp.text[:160]}")
+        return pd.DataFrame()
+    payload = resp.json()
+    payloads = payload if isinstance(payload, list) else [payload]
+    if len(payloads) != len(cities):
+        raise RuntimeError(f"Open-Meteo answered {len(payloads)} locations for {len(cities)} cities")
+    return pd.concat([_to_frame(p, c, source) for p, c in zip(payloads, cities)], ignore_index=True)
 
 
 def fetch_live_forecast(city: str, past_days: int = 3, forecast_days: int = 3, model: str | None = None) -> pd.DataFrame:
