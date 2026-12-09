@@ -360,7 +360,7 @@ The lesson: **archiving exactly what was served found this.** The training proxy
 - [ ] Prediction intervals (README limitations).
 - [ ] Winter peaks: cold mornings run 6% low (section 15). Reweighting and a cold-morning feature failed (15a); about half the error is warm-biased weather forecasts, so the next step is measuring that live.
 - [x] ~~A level-adaptive challenger for record-demand periods.~~ Monthly retraining fixes most of it; level-tracking ideas add nothing on a fresh model (section 12).
-- [ ] Live ECMWF scores vs ERA5 (from about 6 Nov), and the shadow challengers' 28-day verdicts (about 26 Nov).
+- [ ] Live ECMWF scores vs ERA5, and the shadow challengers' 28-day verdicts: delayed by the outage to early January (`stack_ercot`) and mid-January (`hourly_bias`) (section 16).
 - [x] Confirm Open-Meteo `previous_day1` lead definition: predicted 24 h before valid time
 - [x] Weather model: `gfs_seamless` (identical to `best_match` in the archive; pinned for live parity). **Superseded 2026-10-28:** live it is HRRR at our leads; ECMWF is served from 2026-10-29 (section 13).
 
@@ -419,3 +419,20 @@ On cold peaks the archived forecasts ran 1.1–1.4 °C warm (0.4 °C over all ho
 - `stack_ercot` (section 12): ERCOT's forecast uses its own weather; its winter record starts now.
 - Operational (done 2026-12-08): the dashboard flags the latest forecast as lower confidence when its forecast daily minimum is below 5 °C, quoting the backtest error for that band (below 0 °C, or 0–5 °C, whose peak hours were the worst at 10.2%).
 
+
+## 16. The Nov 2026 outage (5 Nov – 6 Dec)
+
+**What happened.** The AWS account that held the scheduler, the API and every alarm was closed in early November. No forecast was issued for target days 5 Nov – 6 Dec (32 days). Nothing alerted: the SNS email, the 13:00 output check and the catch-up all lived in the closed account, and the dashboard kept showing the last good numbers. GitHub's cron backups kept archiving weather snapshots throughout.
+
+**Recovery (6–8 Dec).** The stack was redeployed to a new account (696073197763) and forecasting resumed for 7 Dec. Three follow-on failures surfaced in the first days back:
+- Monitoring timed out every day and stored nothing: the archived snapshots left ~65 weather dates due at once (~400 Open-Meteo calls), and results were written only at the end. Fixed with a 4-minute budget, an early commit and progress logs (`129293b`). From GitHub runners Open-Meteo throttles hard (≈2.5 min per date on 8 Dec against seconds locally), so the backlog drains at about two dates a day.
+- The Pages deploy could not see the artifact it had just uploaded; it now retries once after a minute (`396e65b`), which has worked on every run since.
+- GitHub ran no scheduled workflow from 7 Dec 03:44 UTC until 8 Dec 05:23 UTC, the watchdog's included. The forecast itself does not depend on GitHub cron (EventBridge dispatches it).
+
+**What changed so it cannot be silent again.**
+- `watchdog` (GitHub + Supabase only, no AWS) opens an `ops-alert` issue and dispatches a catch-up when tomorrow's forecast is missing or the database is unreachable (`56377c6`).
+- The dashboard shows a banner when the newest forecast is over 30 h old, against the viewer's clock (`e8d76d2`); its charts now break at missing days instead of joining across them, and the drift table says when it is paused.
+- Weekly database backups to R2 (`e1efd38`), restored and compared row for row every month (`restore-test`); building that test found the backup step could fail and still pass (`484f654`).
+- The forecast step stores ERCOT's issue-time forecast itself, so a monitoring failure cannot cost `stack_ercot` a day (`0799f82`).
+
+**Cost to the record.** 32 target days have no live forecast and are not imputed. The shadow challengers' 28-day verdicts move from late November to early January (`stack_ercot`) and mid-January (`hourly_bias`); drift resumes once 7 live days fall inside its 14-day window (about 14 Dec).

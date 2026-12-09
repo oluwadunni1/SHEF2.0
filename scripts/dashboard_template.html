@@ -312,15 +312,26 @@ function render() {
   // Last 14 days.
   const R = document.getElementById("recent");
   if (D.recent.length) {
-    lineChart(R, D.recent.map(r => ct(r.target_timestamp)), [
-      { name: "Forecast", color: "--s1", data: D.recent.map(r => r.predicted_load_mw) },
-      { name: "Actual", color: "--s2", data: D.recent.map(r => r.actual_load_mw) }], { yTitle: "MW" });
+    // A missing stretch (an outage, a day not forecast) gets one empty point, so the line breaks there
+    // instead of joining the hours either side of it.
+    const pts = [];
+    D.recent.forEach((r, i) => {
+      const gapH = i ? (new Date(r.target_timestamp) - new Date(D.recent[i - 1].target_timestamp)) / 3.6e6 : 1;
+      if (gapH > 1) pts.push({ label: `no forecast, ${gapH >= 48 ? Math.round(gapH / 24) + " days" : Math.round(gapH - 1) + " h"}` });
+      pts.push({ label: ct(r.target_timestamp), f: r.predicted_load_mw, a: r.actual_load_mw });
+    });
+    lineChart(R, pts.map(p => p.label), [
+      { name: "Forecast", color: "--s1", data: pts.map(p => p.f ?? null) },
+      { name: "Actual", color: "--s2", data: pts.map(p => p.a ?? null) }], { yTitle: "MW" });
     tableView(R, ["Hour (CT)", "Forecast MW", "Actual MW", "Error %", "Served as"], D.recent.slice().reverse().map(r =>
       [ct(r.target_timestamp), fmt(r.predicted_load_mw, 0), fmt(r.actual_load_mw, 0), fmt((r.predicted_load_mw - r.actual_load_mw) / r.actual_load_mw * 100, 1), r.served_as]));
   } else empty(R, "Actuals arrive the day after each forecast; the first live day scores once its load is published.");
 
   // Daily MAPE: one timeline, backtest then live.
-  const days = [...new Set(D.daily.map(r => r.target_day))].sort();
+  // Every calendar day from the first to the last, so days without a forecast show as a gap.
+  const seen = [...new Set(D.daily.map(r => r.target_day))].sort(), days = [];
+  for (let d = new Date(seen[0] + "T12:00:00Z"); seen.length && d <= new Date(seen.at(-1) + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + 1))
+    days.push(d.toISOString().slice(0, 10));
   const by = k => { const m = new Map(D.daily.filter(r => r.kind === k).map(r => [r.target_day, r.mape])); return days.map(d => m.has(d) ? m.get(d) : null); };
   const DM = document.getElementById("daily");
   lineChart(DM, days, [{ name: "Backtest", color: "--s1", data: by("backtest") }, { name: "Live", color: "--s2", data: by("live") }], { yTitle: "MAPE %", yFmt: v => fmt(v, 1) });
@@ -370,6 +381,16 @@ function render() {
 
   // Drift.
   const DR = document.getElementById("drift");
+  // Drift needs 7 live days within the last 14; after a gap it pauses and the newest rows are old.
+  const driftOn = D.drift.length ? D.drift[0].computed_on : null;
+  const lastDay = D.latest.length ? D.latest[0].target_day : null;
+  if (driftOn && lastDay && (new Date(lastDay) - new Date(driftOn)) / 864e5 > 2) {
+    const since = new Set([...D.recent, ...D.latest].map(r => r.target_day).filter(d => d > driftOn)).size;
+    const note = el("div", { className: "caution" });
+    note.append(el("b", {}, "Warming up. "), `Last computed ${driftOn}; drift needs 7 days of live inputs within the last 14, `
+      + `and ${since} day(s) have been forecast since. The table below is from ${driftOn}.`);
+    DR.appendChild(note);
+  }
   if (D.drift.length) table(DR, ["Feature", "PSI", "Status", "Ref month", "Hours"], D.drift.map(r => [r.feature, fmt(r.psi, 2), statusCell(r.status), r.ref_months, r.n_current]));
   else empty(DR, "Needs 7 days of live inputs.");
 
