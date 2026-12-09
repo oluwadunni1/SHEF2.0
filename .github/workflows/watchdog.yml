@@ -8,7 +8,8 @@
 # also dispatches a catch-up `daily` run, which helps whenever the API is still
 # up and only the trigger broke.
 #
-# Runs after the 13:00 Central check and its catch-up have had time to land.
+# Runs after the 13:00 Central check and its catch-up have had time to land, and
+# checks the newest forecast that is due by the time it actually starts.
 # GitHub cron is best-effort, so there are two slots; the second only matters
 # if the first was dropped or the forecast is still missing. An unreachable
 # database (the free tier pauses idle projects) is alerted too, as its own case.
@@ -21,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       day:
-        description: "Target day to check (default: tomorrow, Central)"
+        description: "Target day to check (default: the newest forecast due by now, Central)"
         type: string
         default: ""
       dry_run:
@@ -49,7 +50,11 @@ jobs:
           DASHBOARD_DATABASE_URL: ${{ secrets.DASHBOARD_DATABASE_URL }}
           DAY: ${{ inputs.day }}
         run: |
-          day=${DAY:-$(TZ=America/Chicago date -d tomorrow +%F)}
+          # The newest forecast that must exist by now: tomorrow's once the 10:00 issue and the 13:00
+          # check are past (14:00 Central), otherwise today's (issued yesterday). GitHub has started these
+          # runs 5-9 h late, after midnight, when "tomorrow" was not due yet (false alarms #32, #33).
+          if [ "$(TZ=America/Chicago date +%-H)" -ge 14 ]; then due=tomorrow; else due=today; fi
+          day=${DAY:-$(TZ=America/Chicago date -d $due +%F)}
           # Read-only role; -1 means the database could not be asked at all.
           logged=$(uv run --no-project --quiet --with "psycopg[binary]" python -c "
           import os, sys, psycopg
