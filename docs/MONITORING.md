@@ -10,6 +10,13 @@ How SHEF knows whether it is still working, and how a better model gets in. Back
 - The backtest rows sit in the same table as live rows (labelled `backtest-1`), so one set of SQL views scores both. The views reproduce the notebook results exactly (3.79% / 3.38% / 482 MW), which ties the SQL definitions to `metrics.py`; a test checks it.
 - **ERCOT benchmark.** ERCOT's own forecast, taken as known at our issue time (its 09:30 publish), is stored daily and compared hour by hour.
 
+## Prediction intervals
+
+Every forecast gets an 80% range (P10–P90) per hour, computed by the monitoring step right after the forecast ([`intervals.py`](../src/shef/monitoring/intervals.py), table `monitoring.intervals`): the forecast times the 10th and 90th percentile of the relative errors at that Central hour over the last 365 days of scored hours known at issue time (backtest holdout, then live).
+- **Why this method:** LightGBM quantile models covered only 60% in backtests, because they train on observed weather and never see the weather forecast's error. The hourly empirical band and a conformalised quantile model both covered 83.4% (FINDINGS section 17).
+- **Live check:** `monitoring.v_interval_summary` reports coverage, how often actuals fall below and above the range, and its width. `record` counts only bands written before their target day began. The dashboard shows the range on the latest forecast and the coverage as a tile.
+- The API response does not include the range yet.
+
 ## Served weather
 
 Each archived `gfs_seamless` forecast is scored once ERA5 observations are final (about 6 days later):

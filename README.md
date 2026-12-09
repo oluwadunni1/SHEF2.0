@@ -89,7 +89,7 @@ Details: [operations](docs/OPERATIONS.md) · [monitoring and promotion](docs/MON
 ## Limitations and next steps
 
 1. **ERCOT is ahead.** Level-tracking challengers didn't help on a monthly-retrained model; weather did. Next: live ECMWF scores (from about 6 Nov), cloud and solar features, and a verdict on the shadow-logged ERCOT stack (about 26 Nov).
-2. **Point forecasts only.** Next: quantile or conformal prediction intervals.
+2. **Intervals live on the dashboard, not yet in the API.** Each forecast gets an 80% range from the past year's hourly errors (83.4% coverage in backtests; [MONITORING](docs/MONITORING.md#prediction-intervals)); the API still returns the point forecast only.
 3. **Short live record.** The backtest is honest but is not a track record; the dashboard accumulates one.
 4. **Day-ahead only.** Hour-ahead is a data-cost decision: the free GridStatus plan (250 requests/month) can't support hourly refreshes.
 

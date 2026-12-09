@@ -357,7 +357,7 @@ The lesson: **archiving exactly what was served found this.** The training proxy
 - [ ] GridStatus publish latency p99: accumulating daily in `monitoring.load_latency` (section 10). Needs a few weeks before it can be called a p99.
 - [ ] 7 consecutive unattended `daily` runs (P5 definition of done). The first scheduled run is 2026-10-13 15:07 UTC.
 - [x] ~~A day when GitHub drops every cron slot opens no issue.~~ The 13:00 output check alerts by email (section 11).
-- [ ] Prediction intervals (README limitations).
+- [x] ~~Prediction intervals.~~ An 80% range on every forecast since 2026-12-09, computed by monitoring, not yet in the API response (section 17).
 - [ ] Winter peaks: cold mornings run 6% low (section 15). Reweighting and a cold-morning feature failed (15a); about half the error is warm-biased weather forecasts, so the next step is measuring that live.
 - [x] ~~A level-adaptive challenger for record-demand periods.~~ Monthly retraining fixes most of it; level-tracking ideas add nothing on a fresh model (section 12).
 - [ ] Live ECMWF scores vs ERA5, and the shadow challengers' 28-day verdicts: delayed by the outage to early January (`stack_ercot`) and mid-January (`hourly_bias`) (section 16).
@@ -436,3 +436,27 @@ On cold peaks the archived forecasts ran 1.1–1.4 °C warm (0.4 °C over all ho
 - The forecast step stores ERCOT's issue-time forecast itself, so a monitoring failure cannot cost `stack_ercot` a day (`0799f82`).
 
 **Cost to the record.** 32 target days have no live forecast and are not imputed. The shadow challengers' 28-day verdicts move from late November to early January (`stack_ercot`) and mid-January (`hourly_bias`); drift resumes once 7 live days fall inside its 14-day window (about 14 Dec).
+
+## 17. Prediction intervals (2026-12-09)
+
+**Question.** Which 80% interval (P10–P90) to attach to every forecast. Three methods and the selection rule were fixed before any run:
+- **M1, quantile models:** LightGBM with `objective=quantile` (α 0.1, 0.9); same features, trend target and training rows as the champion.
+- **M2, conformalised quantiles (CQR):** M1 widened by the 80% quantile of its relative nonconformity on a calibration pool.
+- **M3, hourly empirical:** the point forecast × (1 + P10 / P90 of the relative errors at that Central hour) in the pool.
+
+The pool for each rolling month is the out-of-sample hours (cv folds, then earlier rolling months, all on archived forecast weather) that ended by that month's training cut-off, last 365 days: what a retrain on that date could have known. **Rule:** rolling coverage within 77–83%; among those, the lowest mean interval score (Winkler, α 0.2).
+
+| Rolling, Aug 2025 – Oct 2026 (10,224 h) | Coverage | Below / above | Mean width | Interval score | Peak hours | Winter | Monthly range |
+|---|---|---|---|---|---|---|---|
+| M1 quantile models | 60.0% | 22.0 / 18.0% | 7.5% | 1,702 MW | 60.7% | 60.6% | 49–70% |
+| M2 CQR | 83.4% | 9.5 / 7.1% | 11.9% | 1,552 MW | 89.3% | 84.7% | 69–91% |
+| M3 hourly empirical | 83.4% | 8.0 / 8.6% | 11.9% | 1,603 MW | 92.4% | 84.4% | 75–93% |
+
+M1 on the cv folds: 52.4%.
+
+**Findings.**
+- **Quantile models trained on observed weather are badly overconfident.** They never see the weather forecast's error, which section 15a showed is half the error on cold peaks. Any interval has to be calibrated on errors made with forecast weather.
+- **No method met the rule.** Both calibrated methods missed it by 0.4 pts on the wide side, probably because the pool's older errors (2024–25 forecasts, 1.2 °C warm on cold peaks) are larger than 2025–26's. Narrowing the pool now would be tuning on the result.
+- **M3 was chosen anyway (decision 2026-12-09), and this is recorded as a deviation from the rule.** It is wide, not overconfident; it is steadier month to month and holds at peaks; and it needs no extra model. Live coverage is the real test.
+
+**Serving.** `monitoring.intervals`, written by the daily monitoring step after the forecast, with the backtest holdout plus live days as the pool. Point in time: only errors whose hour ended by the load cutoff count. The API response and the Lambda image are unchanged until live coverage holds. Replayed on the 24 live days before launch, the band covered 85.8%, but lopsided: 11.4% of actuals were above it and 2.8% below, the live under-forecast (bias −1.8%) showing through. Live coverage is tracked by `v_interval_summary`, where `record` counts only bands written before their target day.

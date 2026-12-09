@@ -3,7 +3,8 @@ monitor.py — daily monitoring after the forecast: weather-forecast error of
 what was served, input drift, GridStatus publishing latency (from the
 forecast's own load fetch), ERCOT's own forecast for tomorrow (benchmark;
 only while the GridStatus quota has room), the quota itself, and the shadow
-challengers derived from the champion's forecast (monitoring.challengers).
+challengers derived from the champion's forecast (monitoring.challengers), and the
+80% prediction interval around it (monitoring.intervals).
 Writes to the monitoring schema with the monitor_writer login
 (MONITOR_DATABASE_URL), which cannot touch predictions.
 
@@ -26,7 +27,7 @@ from psycopg.types.json import Jsonb
 
 from shef import store
 from shef.config import CENTRAL_TZ, REPORTS
-from shef.monitoring import benchmark, challengers, drift, latency, weather
+from shef.monitoring import benchmark, challengers, drift, intervals, latency, weather
 from shef.sources import gridstatus
 from shef.timestamps import issue_time_utc
 
@@ -100,6 +101,42 @@ INSERT INTO monitoring.challengers
 VALUES (%(target_timestamp)s, %(challenger)s, %(issue_time_utc)s, %(predicted_load_mw)s, %(champion_mw)s, %(inputs)s)
 ON CONFLICT (target_timestamp, challenger) DO NOTHING
 """
+
+
+INSERT_INTERVAL = """
+INSERT INTO monitoring.intervals
+    (target_timestamp, method, issue_time_utc, point_mw, lower_mw, upper_mw, inputs)
+VALUES (%(target_timestamp)s, %(method)s, %(issue_time_utc)s, %(point_mw)s, %(lower_mw)s, %(upper_mw)s, %(inputs)s)
+ON CONFLICT (target_timestamp, method) DO NOTHING
+"""
+
+
+def interval_rows(conn) -> list[dict]:
+    """80% bands for every live target day served by the model and not banded yet: tomorrow on a
+    normal day; missed days after a gap, and the days before intervals existed (replayed, not on time)."""
+    live = pd.DataFrame(conn.execute(
+        """SELECT target_timestamp, target_day, issue_time_utc, predicted_load_mw FROM monitoring.v_live
+           WHERE served_first AND served_as = 'model' ORDER BY target_timestamp""").fetchall(),
+        columns=["ts_utc", "target_day", "issue_time_utc", "p"])
+    if live.empty:
+        return []
+    have = {r[0] for r in conn.execute(
+        """SELECT DISTINCT (target_timestamp AT TIME ZONE 'America/Chicago')::date FROM monitoring.intervals
+           WHERE method = %s""", (intervals.METHOD,)).fetchall()}
+    days = sorted(set(live["target_day"]) - have)
+    if not days:
+        return []
+    scored = pd.DataFrame(conn.execute(
+        """SELECT target_timestamp, predicted_load_mw, actual_load_mw FROM monitoring.v_scored
+           WHERE served_first""").fetchall(), columns=["ts_utc", "p", "y"])
+    scored["ts_utc"] = pd.to_datetime(scored["ts_utc"], utc=True)
+    live["ts_utc"] = pd.to_datetime(live["ts_utc"], utc=True)
+    live["issue_time_utc"] = pd.to_datetime(live["issue_time_utc"], utc=True)
+    rows = []
+    for day in days:
+        champ = live[live["target_day"] == day]
+        rows += intervals.build(scored, champ[["ts_utc", "p"]], champ["issue_time_utc"].iloc[0])
+    return rows
 
 
 def challenger_rows(conn, ercot_new: pd.DataFrame) -> list[dict]:
@@ -190,6 +227,19 @@ def main() -> None:
             shadow_error = e
             conn.rollback()   # reads only so far; leaves the connection usable for the writes below
             print(f"challengers: FAILED ({type(e).__name__}: {e})")
+        try:
+            bands = interval_rows(conn)
+        except Exception as e:
+            bands = []
+            shadow_error = shadow_error or e
+            conn.rollback()
+            print(f"intervals: FAILED ({type(e).__name__}: {e})")
+        if bands:
+            days = sorted({r["target_timestamp"].tz_convert(CENTRAL_TZ).date() for r in bands})
+            width = sum((r["upper_mw"] - r["lower_mw"]) / r["point_mw"] for r in bands) / len(bands) * 100
+            print(f"intervals: {len(bands)} hours for {days[0]}..{days[-1]} ({len(days)} day(s)), mean 80% width {width:.1f}%")
+        else:
+            print("intervals: nothing new")
         for name in ("recent_median", "stack_ercot", "hourly_bias"):
             mine = [r for r in shadow if r["challenger"] == name]
             if mine:
@@ -209,6 +259,10 @@ def main() -> None:
             benchmark.record_usage(conn, usage)
             if obs:
                 conn.execute(INSERT_LATENCY, obs)
+            for r in bands:
+                conn.execute(INSERT_INTERVAL, {**r, "target_timestamp": r["target_timestamp"].to_pydatetime(),
+                                               "issue_time_utc": r["issue_time_utc"].to_pydatetime(),
+                                               "inputs": Jsonb(r["inputs"])})
             for r in shadow:
                 conn.execute(INSERT_CHALLENGER, {**r, "target_timestamp": r["target_timestamp"].to_pydatetime(),
                                                  "issue_time_utc": r["issue_time_utc"].to_pydatetime(),

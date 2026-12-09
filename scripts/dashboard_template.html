@@ -221,17 +221,18 @@ const crosshair = { id: "crosshair", afterDatasetsDraw(c) {
   g.save(); g.strokeStyle = css("--axis"); g.lineWidth = 1; g.beginPath(); g.moveTo(x, top); g.lineTo(x, bottom); g.stroke(); g.restore();
 }};
 function lineChart(container, labels, series, { yTitle, yFmt = v => fmt(v, 0), area = false } = {}) {
-  if (series.length > 1) legend(container, series.map(s => [s.name, css(s.color)]));
+  const keyed = series.filter(s => s.legend !== false);
+  if (keyed.length > 1) legend(container, keyed.map(s => [s.legend || s.name, css(s.color)]));
   const box = el("div", { className: "chart" }), cv = el("canvas");
   cv.setAttribute("role", "img"); cv.setAttribute("aria-label", series.map(s => s.name).join(" and ") + " chart; see table view");
   box.appendChild(cv); container.appendChild(box);
   const make = () => new Chart(cv, {
     type: "line",
     data: { labels, datasets: series.map(s => ({
-      label: s.name, data: s.data, borderColor: css(s.color), borderWidth: 2, pointRadius: 0, pointHoverRadius: 5,
+      label: s.name, data: s.data, borderColor: css(s.color), borderWidth: s.width ?? 2, pointRadius: 0, pointHoverRadius: 5,
       pointHoverBorderColor: css("--surface"), pointHoverBorderWidth: 2, pointHoverBackgroundColor: css(s.color),
-      tension: 0.2, spanGaps: false, fill: area ? "origin" : false,
-      backgroundColor: css(s.color) + "1a", borderCapStyle: "round", borderJoinStyle: "round" })) },
+      tension: 0.2, spanGaps: false, fill: s.fill ?? (area ? "origin" : false), borderDash: s.dash || [],
+      backgroundColor: css(s.color) + (s.fillAlpha || "1a"), borderCapStyle: "round", borderJoinStyle: "round" })) },
     options: {
       responsive: true, maintainAspectRatio: false, animation: false,
       interaction: { mode: "index", intersect: false },
@@ -281,6 +282,9 @@ function render() {
   tile("Live bias, 30 days", live30 ? (live30.bias_pct > 0 ? "+" : "") + pct(live30.bias_pct) : "—", `negative = under-forecast · backtest ${back ? (back.bias_pct > 0 ? "+" : "") + pct(back.bias_pct) : "—"}`);
   tile("Live RMSE, 30 days", live30 ? fmt(live30.rmse, 0) + " MW" : "—", `backtest ${back ? fmt(back.rmse, 0) + " MW" : "—"}`);
   tile("Days live", String(D.live_days), `${D.fallback_hours} fallback hour(s) served`);
+  const bs = D.band_summary.find(r => r.scope === "record") || D.band_summary.find(r => r.scope === "all");
+  if (bs) tile("80% range coverage", pct(bs.coverage_pct),
+    `target 80% · ${bs.n_days} live day(s)${bs.scope === "all" ? " incl. replayed" : ""} · above ${fmt(bs.above_pct, 1)}%, below ${fmt(bs.below_pct, 1)}%`);
   const bb = D.benchmark.find(r => r.kind === "backtest");
   if (bb) tile("vs ERCOT, backtest", `${pct(bb.ours_mape)} vs ${pct(bb.ercot_mape)}`, `MAPE, ours vs ERCOT · ${bb.n_days} matched days`);
   if (D.usage) tile("GridStatus quota", `${D.usage.requests_used} / ${D.usage.requests_limit}`,
@@ -305,8 +309,17 @@ function render() {
         + `and peak-hour MAPE ${band[3]} (bias ${band[4]}, too low), against 4.0% and 2.6% from March to November: `
         + "cold-morning peaks tend to be under-forecast, about half of it from warm-biased weather forecasts.");
     }
-    lineChart(L, D.latest.map(r => hourCT(r.target_timestamp)), [{ name: "Forecast, MW", color: "--s1", data: D.latest.map(r => r.predicted_load_mw) }], { yTitle: "MW", area: true });
-    tableView(L, ["Hour (CT)", "Lead h", "Forecast MW", "Served as"], D.latest.map(r => [hourCT(r.target_timestamp), r.lead_hours, fmt(r.predicted_load_mw, 0), r.served_as]));
+    // 80% band (monitoring.intervals): P10 line, then P90 filled down to it.
+    const bandAt = new Map(D.bands.map(b => [b.target_timestamp, b]));
+    const hasBand = D.latest.some(r => bandAt.has(r.target_timestamp));
+    const series = [{ name: "Forecast, MW", color: "--s1", data: D.latest.map(r => r.predicted_load_mw), fill: hasBand ? false : undefined }];
+    if (hasBand) series.push(
+      { name: "80% range, low", legend: false, color: "--s1", width: 0, fill: false, data: D.latest.map(r => bandAt.get(r.target_timestamp)?.lower_mw ?? null) },
+      { name: "80% range, high", legend: "80% range (P10–P90)", color: "--s1", width: 0, fill: "-1", fillAlpha: "2e", data: D.latest.map(r => bandAt.get(r.target_timestamp)?.upper_mw ?? null) });
+    lineChart(L, D.latest.map(r => hourCT(r.target_timestamp)), series, { yTitle: "MW", area: !hasBand });
+    tableView(L, ["Hour (CT)", "Lead h", "Forecast MW", "80% range MW", "Served as"], D.latest.map(r => {
+      const b = bandAt.get(r.target_timestamp);
+      return [hourCT(r.target_timestamp), r.lead_hours, fmt(r.predicted_load_mw, 0), b ? `${fmt(b.lower_mw, 0)}–${fmt(b.upper_mw, 0)}` : "—", r.served_as]; }));
   } else { document.getElementById("latest-sub").textContent = ""; empty(L, "No live forecast yet. The first one is issued at 10:00 Central."); }
 
   // Last 14 days.

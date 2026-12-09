@@ -52,6 +52,10 @@ def gather(conn) -> dict:
                                WHERE model_version = 'backtest-1' OR kind = 'live' ORDER BY target_day"""),
         "by_lead": rows(conn, "SELECT kind, lead_hours, mape, n_hours FROM monitoring.v_by_lead ORDER BY kind, lead_hours"),
         "latest": latest,
+        "bands": rows(conn, """SELECT target_timestamp, lower_mw, upper_mw FROM monitoring.intervals
+                               WHERE target_timestamp = ANY(%s) ORDER BY target_timestamp""",
+                      [r["target_timestamp"] for r in latest]),
+        "band_summary": rows(conn, "SELECT * FROM monitoring.v_interval_summary ORDER BY scope DESC"),
         "latest_tmin": tmin,
         "recent": [r for r in live if r["actual_load_mw"] is not None][-24 * 14:],
         "live_days": len({r["target_day"] for r in live if r["actual_load_mw"] is not None}),
